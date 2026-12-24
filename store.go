@@ -67,6 +67,28 @@ func (k *KV) Checkpoint(edge byte, relay string) (int64, bool, error) {
 	return int64(binary.BigEndian.Uint64(v)), true, nil
 }
 
+type coverage struct {
+	relay    string
+	from, to int64
+}
+
+// Ranges はリレーごとの取得済みの期間を返す。
+func (k *KV) Ranges() (out []coverage, err error) {
+	it, err := k.db.NewIter(&pebble.IterOptions{LowerBound: []byte{'l'}, UpperBound: []byte{'l' + 1}})
+	if err != nil {
+		return nil, err
+	}
+	defer it.Close()
+	for it.First(); it.Valid(); it.Next() {
+		c := coverage{relay: string(it.Key()[1:]), from: int64(binary.BigEndian.Uint64(it.Value()))}
+		if c.to, _, err = k.Checkpoint('h', c.relay); err != nil {
+			return nil, err
+		}
+		out = append(out, c)
+	}
+	return out, it.Error()
+}
+
 // Commit はイベントの既読と削除、チェックポイントを1つのバッチで記録する。
 func (k *KV) Commit(evs []*Event, cps []checkpoint) error {
 	b := k.db.NewBatch()

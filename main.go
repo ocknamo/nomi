@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"strconv"
 	"strings"
 	"sync"
 	"syscall"
@@ -23,6 +24,7 @@ const usage = `usage: nomi <command> [flags]
   backfill [-count N]      NOMI_RELAYSから過去に遡って取り込む(中断しても続きから再開)
   import [file.jsonl]      JSONL(nosdumpの出力など)を取り込む。省略時は標準入力
   reindex [-kv]            正本からインデックスを作り直す。-kvで既読IDと削除の記録も復元
+  status                   収録範囲(リレーごとの期間)と件数を表示する
   purge                    削除済みの投稿をQuickwitから消す(serve中は1日1回、自動で行う)
   eval [-queries file] [-tokenizers a,b]
                            各方式の検索結果を、正本の全件走査と比べて評価する
@@ -34,6 +36,7 @@ const usage = `usage: nomi <command> [flags]
   NOMI_TOKENIZER  bigram か unicode_segmenter(既定 bigram)
   NOMI_LISTEN     待ち受けアドレス(既定 127.0.0.1:7777)
   NOMI_RELAYS     取得元リレーのURL(カンマ区切り)
+  NOMI_BACKFILL   serve中に、索引がこの件数になるまで過去に遡って取り込む(既定 0 = 遡らない)
 `
 
 func env(k, def string) string {
@@ -77,15 +80,7 @@ func run(ctx context.Context, cmd string, args []string, data string, idx *Index
 			return errors.New("NOMI_RELAYSを設定してください")
 		}
 		return ingest(ctx, data, idx, func(ctx context.Context, g *Ingestor) error {
-			var wg sync.WaitGroup
-			for _, url := range relays() {
-				wg.Go(func() {
-					if err := Backfill(ctx, g, url, *count); err != nil {
-						log.Print(err)
-					}
-				})
-			}
-			wg.Wait()
+			backfillAll(ctx, g, *count)
 			return nil
 		})
 	case "import":
@@ -106,6 +101,9 @@ func run(ctx context.Context, cmd string, args []string, data string, idx *Index
 		withKV := fs.Bool("kv", false, "既読IDと削除の記録も復元する")
 		_ = fs.Parse(args)
 		return reindex(ctx, data, idx, *withKV)
+	case "status":
+		_ = fs.Parse(args)
+		return status(ctx, data, idx)
 	case "purge":
 		_ = fs.Parse(args)
 		kv, err := OpenKV(data)
@@ -127,6 +125,39 @@ func run(ctx context.Context, cmd string, args []string, data string, idx *Index
 	}
 	fmt.Fprint(os.Stderr, usage)
 	return fmt.Errorf("unknown command %q", cmd)
+}
+
+func backfillAll(ctx context.Context, g *Ingestor, count int64) {
+	var wg sync.WaitGroup
+	for _, url := range relays() {
+		wg.Go(func() {
+			if err := Backfill(ctx, g, url, count); err != nil && ctx.Err() == nil {
+				log.Print(err)
+			}
+		})
+	}
+	wg.Wait()
+}
+
+func status(ctx context.Context, data string, idx *Index) error {
+	st, err := idx.Stats(ctx)
+	if err != nil {
+		return err
+	}
+	fmt.Printf("%s: %d件、%.0f MB\n", idx.ID(), st.Docs, float64(st.Bytes)/1e6)
+	kv, err := OpenKV(data)
+	if err != nil {
+		return err
+	}
+	defer kv.Close()
+	ranges, err := kv.Ranges()
+	if err != nil {
+		return err
+	}
+	for _, r := range ranges {
+		fmt.Printf("%s: %s 〜 %s\n", r.relay, rfc3339(r.from), rfc3339(r.to))
+	}
+	return nil
 }
 
 // ingest は取り込み用の資源を開き、sourceがg.inへ流したイベントをすべて保存する。
@@ -165,7 +196,15 @@ func ingest(ctx context.Context, data string, idx *Index, source func(context.Co
 }
 
 func serve(ctx context.Context, data string, idx *Index) error {
+	target, err := strconv.ParseInt(env("NOMI_BACKFILL", "0"), 10, 64)
+	if err != nil {
+		return fmt.Errorf("NOMI_BACKFILL: %w", err)
+	}
 	return ingest(ctx, data, idx, func(ctx context.Context, g *Ingestor) error {
+		st, err := idx.Stats(ctx)
+		if err != nil {
+			return err
+		}
 		srv := &http.Server{
 			Addr:              env("NOMI_LISTEN", "127.0.0.1:7777"),
 			Handler:           NewAdapter(idx, g.kv),
@@ -184,6 +223,11 @@ func serve(ctx context.Context, data string, idx *Index) error {
 			wg.Go(func() { Follow(ctx, g.kv, url, g.in) })
 		}
 		wg.Go(func() { purgeDaily(ctx, g.kv, idx) })
+		// 再起動のたびに遡り続けないよう、索引の件数を目標にする。
+		if left := target - st.Docs; left > 0 {
+			log.Printf("backfill: %d件まであと%d件", target, left)
+			wg.Go(func() { backfillAll(ctx, g, left) })
+		}
 		<-ctx.Done()
 		wg.Wait()
 		_ = srv.Close()

@@ -137,6 +137,13 @@ func TestIngest(t *testing.T) {
 	if ok, _ := kv.Deleted(good.ID, good.PubKey); !ok {
 		t.Error("deletion not recorded")
 	}
+	flush() // チェックポイントだけのバッチ
+	if err := kv.Commit(nil, []checkpoint{{'l', "wss://r", 100}}); err != nil {
+		t.Fatal(err)
+	}
+	if r, _ := kv.Ranges(); !reflect.DeepEqual(r, []coverage{{"wss://r", 100, 123}}) {
+		t.Errorf("ranges = %+v", r)
+	}
 	want := []deletion{{good.ID, good.PubKey}}
 	if q, _ := kv.Queued(time.Now().Unix()+1, 10); !reflect.DeepEqual(q, want) {
 		t.Errorf("queued = %v, want %v", q, want)
