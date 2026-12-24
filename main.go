@@ -1,0 +1,230 @@
+// nomi はkind 1を対象にした、QuickwitによるNostrの全文検索(NIP-50)。
+package main
+
+import (
+	"context"
+	"errors"
+	"flag"
+	"fmt"
+	"io"
+	"log"
+	"net/http"
+	"os"
+	"os/signal"
+	"strings"
+	"sync"
+	"syscall"
+	"time"
+)
+
+const usage = `usage: nomi <command> [flags]
+
+  serve                    NIP-50リレーを起動し、NOMI_RELAYSを購読して取り込み続ける
+  backfill [-count N]      NOMI_RELAYSから過去に遡って取り込む(中断しても続きから再開)
+  import [file.jsonl]      JSONL(nosdumpの出力など)を取り込む。省略時は標準入力
+  reindex [-kv]            正本からインデックスを作り直す。-kvで既読IDと削除の記録も復元
+  eval [-queries file]     両方のトークナイザを正本の全件走査と比べて評価する
+
+環境変数:
+  NOMI_DATA       データの保存先(既定 ./data)
+  NOMI_QUICKWIT   QuickwitのURL(既定 http://127.0.0.1:7280)
+  NOMI_TOKENIZER  bigram か unicode_segmenter(既定 bigram)
+  NOMI_LISTEN     待ち受けアドレス(既定 127.0.0.1:7777)
+  NOMI_RELAYS     取得元リレーのURL(カンマ区切り)
+`
+
+func env(k, def string) string {
+	if v := os.Getenv(k); v != "" {
+		return v
+	}
+	return def
+}
+
+func relays() []string {
+	return strings.FieldsFunc(os.Getenv("NOMI_RELAYS"), func(r rune) bool { return r == ',' || r == ' ' })
+}
+
+func main() {
+	if len(os.Args) < 2 {
+		fmt.Fprint(os.Stderr, usage)
+		os.Exit(2)
+	}
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	data := env("NOMI_DATA", "data")
+	idx, err := NewIndex(strings.TrimRight(env("NOMI_QUICKWIT", "http://127.0.0.1:7280"), "/"), env("NOMI_TOKENIZER", Bigram))
+	if err == nil {
+		err = run(ctx, os.Args[1], os.Args[2:], data, idx)
+	}
+	if err != nil && !errors.Is(err, context.Canceled) {
+		log.Fatal(err)
+	}
+}
+
+func run(ctx context.Context, cmd string, args []string, data string, idx *Index) error {
+	fs := flag.NewFlagSet(cmd, flag.ExitOnError)
+	switch cmd {
+	case "serve":
+		_ = fs.Parse(args)
+		return serve(ctx, data, idx)
+	case "backfill":
+		count := fs.Int64("count", 1_000_000, "保存する件数")
+		_ = fs.Parse(args)
+		if len(relays()) == 0 {
+			return errors.New("NOMI_RELAYSを設定してください")
+		}
+		return ingest(ctx, data, idx, func(ctx context.Context, g *Ingestor) error {
+			var wg sync.WaitGroup
+			for _, url := range relays() {
+				wg.Go(func() {
+					if err := Backfill(ctx, g, url, *count); err != nil {
+						log.Print(err)
+					}
+				})
+			}
+			wg.Wait()
+			return nil
+		})
+	case "import":
+		_ = fs.Parse(args)
+		var r io.Reader = os.Stdin
+		if fs.NArg() > 0 {
+			f, err := os.Open(fs.Arg(0))
+			if err != nil {
+				return err
+			}
+			defer f.Close()
+			r = f
+		}
+		return ingest(ctx, data, idx, func(ctx context.Context, g *Ingestor) error {
+			return eachLine(r, func(line []byte) error { return push(ctx, g.in, item{raw: line}) })
+		})
+	case "reindex":
+		withKV := fs.Bool("kv", false, "既読IDと削除の記録も復元する")
+		_ = fs.Parse(args)
+		return reindex(ctx, data, idx, *withKV)
+	case "eval":
+		queries := fs.String("queries", "eval/queries.txt", "検索語のファイル(1行1件)")
+		_ = fs.Parse(args)
+		return eval(ctx, data, idx.base, *queries)
+	}
+	fmt.Fprint(os.Stderr, usage)
+	return fmt.Errorf("unknown command %q", cmd)
+}
+
+// ingest は取り込み用の資源を開き、sourceがg.inへ流したイベントをすべて保存する。
+func ingest(ctx context.Context, data string, idx *Index, source func(context.Context, *Ingestor) error) error {
+	if err := idx.Ensure(ctx); err != nil {
+		return err
+	}
+	raw, err := NewRawWriter(data)
+	if err != nil {
+		return err
+	}
+	defer raw.Close()
+	kv, err := OpenKV(data)
+	if err != nil {
+		return err
+	}
+	defer kv.Close()
+
+	// 停止の合図ではsourceだけを止め、流し終えた分は最後まで保存する。
+	g := NewIngestor(kv, raw, idx)
+	srcCtx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	go g.logProgress(srcCtx, 10*time.Second)
+	srcErr := make(chan error, 1)
+	go func() {
+		srcErr <- source(srcCtx, g)
+		close(g.in)
+	}()
+	runErr := g.Run(context.WithoutCancel(ctx))
+	cancel()
+	if runErr != nil {
+		return runErr
+	}
+	log.Printf("done: received=%d invalid=%d stored=%d", g.Received.Load(), g.Invalid.Load(), g.Stored.Load())
+	return <-srcErr
+}
+
+func serve(ctx context.Context, data string, idx *Index) error {
+	return ingest(ctx, data, idx, func(ctx context.Context, g *Ingestor) error {
+		srv := &http.Server{
+			Addr:              env("NOMI_LISTEN", "127.0.0.1:7777"),
+			Handler:           NewAdapter(idx, g.kv),
+			ReadHeaderTimeout: 10 * time.Second,
+		}
+		ctx, cancel := context.WithCancel(ctx)
+		defer cancel()
+		errc := make(chan error, 1)
+		go func() {
+			log.Printf("NIP-50 relay on ws://%s (index %s)", srv.Addr, idx.ID())
+			errc <- srv.ListenAndServe()
+			cancel()
+		}()
+		var wg sync.WaitGroup
+		for _, url := range relays() {
+			wg.Go(func() { Follow(ctx, g.kv, url, g.in) })
+		}
+		<-ctx.Done()
+		wg.Wait()
+		_ = srv.Close()
+		if err := <-errc; !errors.Is(err, http.ErrServerClosed) {
+			return err
+		}
+		return nil
+	})
+}
+
+func reindex(ctx context.Context, data string, idx *Index, withKV bool) error {
+	var kv *KV
+	if withKV {
+		var err error
+		if kv, err = OpenKV(data); err != nil {
+			return err
+		}
+		defer kv.Close()
+	}
+	if err := idx.Recreate(ctx); err != nil {
+		return err
+	}
+	start := time.Now()
+	// 停止のタイミングによっては正本にも重複が入るため、ここで除く。
+	seen := map[string]bool{}
+	var batch []*Event
+	flush := func() error {
+		if err := idx.Ingest(ctx, batch); err != nil {
+			return err
+		}
+		if kv != nil {
+			if err := kv.Commit(batch, nil); err != nil {
+				return err
+			}
+		}
+		batch = batch[:0]
+		return nil
+	}
+	err := ReadRaw(data, func(line []byte) error {
+		e, err := ParseEvent(line)
+		if err != nil {
+			return err
+		}
+		if seen[e.ID] {
+			return nil
+		}
+		seen[e.ID] = true
+		if batch = append(batch, e); len(batch) >= batchEvents {
+			return flush()
+		}
+		return nil
+	})
+	if err == nil {
+		err = flush()
+	}
+	if err != nil {
+		return err
+	}
+	d := time.Since(start)
+	log.Printf("reindexed %d events into %s in %v (%.0f/s)", len(seen), idx.ID(), d.Round(time.Second), float64(len(seen))/d.Seconds())
+	return nil
+}

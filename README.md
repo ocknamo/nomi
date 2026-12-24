@@ -1,0 +1,75 @@
+# nomi
+
+Umbrel Home 1台で動かす、Nostrのkind 1(通常投稿)専用の全文検索。[Quickwit](https://github.com/quickwit-oss/quickwit) 0.9.3を使い、[NIP-50](https://github.com/nostr-protocol/nips/blob/master/50.md)の検索リレーとして公開する。現在はPoC。
+
+```
+Nostrリレー ─→ nomi(取り込み) ─┬→ 正本 zstd圧縮JSONL ──(reindex)─┐
+                                ├→ Quickwit(BM25) ←──────────────┘
+                                └→ Pebble 既読ID、削除、チェックポイント
+Nostrクライアント ←NIP-50→ nomi(Adapter) ←── Quickwit、Pebble
+```
+
+取り込みとAdapterは1つのプロセスで動く。Pebbleは同時に1プロセスからしか開けないため。
+
+## 動かす
+
+```sh
+docker compose up -d --build
+nak req -k 1 --search ビットコイン ws://localhost:7777 </dev/null
+```
+
+設定は `.env` に書く。
+
+| 変数 | 既定 | 内容 |
+| --- | --- | --- |
+| `NOMI_RELAYS` | `wss://yabu.me,wss://x.kojira.io` | 取得元のリレー |
+| `NOMI_BIND` | `127.0.0.1` | 公開するアドレス。LANに出すなら `0.0.0.0` |
+| `NOMI_TOKENIZER` | `bigram` | `unicode_segmenter` も選べる。変えたら `reindex` する |
+
+7777番はTLSなしで待ち受ける。インターネットに出す場合は、TLSを終端するリバースプロキシを前に置く。
+
+過去分の取り込みと作り直しは、`serve` を止めてから実行する。
+
+```sh
+docker compose stop nomi
+docker compose run --rm nomi backfill -count 1000000   # リレーから遡る。中断しても続きから再開
+docker compose run --rm -T nomi import < events.jsonl  # nosdumpなどのJSONL
+docker compose run --rm nomi reindex                   # 正本から索引を作り直す(-kv でPebbleも復元)
+docker compose start nomi
+```
+
+## 検索の動作
+
+- 本文からURLと `nostr:` 参照を除き、NFKCと小文字化で揃える。検索語にも同じ処理をかける。
+- 空白で区切った語はAND。日本語は部分一致、英数字の語は単語の先頭一致(`ai` は `said` に一致しない)。
+- 2文字以上は関連度順、1文字は新しい順で返す。
+- 削除済み(NIP-09)、期限切れ(NIP-40)、同じ本文の投稿を除く。同じ投稿者は1回の検索で5件まで(`authors` 指定時は無制限)。
+- `search` のないREQ、タグとの併用、書き込みは断る。
+
+## トークナイザの選定(Phase 1)
+
+実データ97万件と検索語50件で比べ、2文字n-gram(`bigram`)を採用した。詳細は [eval/phase1.md](eval/phase1.md)。
+
+| 方式 | 再現率 | 適合率(索引のみ) | 索引容量 | p95 |
+| --- | --- | --- | --- | --- |
+| `unicode_segmenter` | 89.0% | 99.5% | 384 B/件 | 63 ms |
+| `bigram` | 100.0% | 94.2% | 399 B/件 | 73 ms |
+
+- `unicode_segmenter` はカタカナの複合語を取りこぼす(「コイン」の再現率は6%、「ライトニング」は36%)。
+- `bigram` の誤ヒットは、Adapterが本文を確かめて除く。
+- `bigram` でも1文字で検索できる。索引時に本文の末尾へ空白を足し、前方一致で引く。
+
+## まだないもの
+
+- 削除済み投稿をQuickwitから物理的に消す処理(結果からは除外済み)
+- NIP-77による穴埋め(今は `REQ` で遡って埋める)
+- 監視、バックアップ、Umbrelアプリとしての梱包
+- 2億件に向けた対応。`reindex` は全IDをメモリに持つ
+
+## 開発
+
+```sh
+go test ./...
+quickwit run &   # 別途 0.9.3 を起動しておく
+NOMI_RELAYS=wss://yabu.me go run . serve
+```

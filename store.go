@@ -1,0 +1,206 @@
+package main
+
+import (
+	"bufio"
+	"bytes"
+	"encoding/binary"
+	"encoding/hex"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"path/filepath"
+	"sort"
+	"time"
+
+	"github.com/cockroachdb/pebble"
+	"github.com/klauspost/compress/zstd"
+)
+
+// KV は既読ID、削除の記録、リレーごとのチェックポイントを持つ。
+//
+//	s<id>          既読ID
+//	d<id><pubkey>  kind 5による削除(対象IDと削除者の組)
+//	h<url>, l<url> リレーごとに取得済みの期間の新しい端と古い端
+type KV struct{ db *pebble.DB }
+
+func OpenKV(dir string) (*KV, error) {
+	db, err := pebble.Open(filepath.Join(dir, "kv"), &pebble.Options{Logger: quietLogger{}})
+	if err != nil {
+		return nil, fmt.Errorf("open kv (別のnomiが起動中でないか確認): %w", err)
+	}
+	return &KV{db}, nil
+}
+
+func (k *KV) Close() error { return k.db.Close() }
+
+func (k *KV) has(key []byte) (bool, error) {
+	_, c, err := k.db.Get(key)
+	if errors.Is(err, pebble.ErrNotFound) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	return true, c.Close()
+}
+
+func (k *KV) Seen(id string) (bool, error)            { return k.has(seenKey(id)) }
+func (k *KV) Deleted(id, pubkey string) (bool, error) { return k.has(delKey(id, pubkey)) }
+
+func (k *KV) Checkpoint(edge byte, relay string) (int64, bool, error) {
+	v, c, err := k.db.Get(append([]byte{edge}, relay...))
+	if errors.Is(err, pebble.ErrNotFound) {
+		return 0, false, nil
+	}
+	if err != nil {
+		return 0, false, err
+	}
+	defer c.Close()
+	return int64(binary.BigEndian.Uint64(v)), true, nil
+}
+
+// Commit はイベントの既読と削除、チェックポイントを1つのバッチで記録する。
+func (k *KV) Commit(evs []*Event, cps []checkpoint) error {
+	b := k.db.NewBatch()
+	defer b.Close()
+	for _, e := range evs {
+		_ = b.Set(seenKey(e.ID), nil, nil)
+		if e.Kind == 5 {
+			for _, id := range e.DeletedIDs() {
+				_ = b.Set(delKey(id, e.PubKey), nil, nil)
+			}
+		}
+	}
+	for _, c := range cps {
+		_ = b.Set(append([]byte{c.edge}, c.relay...), binary.BigEndian.AppendUint64(nil, uint64(c.at)), nil)
+	}
+	return b.Commit(pebble.Sync)
+}
+
+func seenKey(id string) []byte {
+	b, _ := hex.DecodeString(id)
+	return append([]byte{'s'}, b...)
+}
+
+func delKey(id, pubkey string) []byte {
+	a, _ := hex.DecodeString(id)
+	p, _ := hex.DecodeString(pubkey)
+	return append(append([]byte{'d'}, a...), p...)
+}
+
+type quietLogger struct{}
+
+func (quietLogger) Infof(string, ...any)      {}
+func (quietLogger) Errorf(f string, a ...any) { fmt.Fprintf(os.Stderr, "pebble: "+f+"\n", a...) }
+func (quietLogger) Fatalf(f string, a ...any) { panic(fmt.Sprintf("pebble: "+f, a...)) }
+
+const rawSegmentBytes = 256 << 20
+
+// RawWriter は正本となるzstd圧縮JSONLへの追記。バッチごとに独立したフレームを書くため、
+// 書き込み途中で停止しても、失われるのは最後のフレームだけで済む。
+type RawWriter struct {
+	dir string
+	f   *os.File
+	n   int64
+	enc *zstd.Encoder
+}
+
+func NewRawWriter(dataDir string) (*RawWriter, error) {
+	dir := filepath.Join(dataDir, "raw")
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		return nil, err
+	}
+	enc, err := zstd.NewWriter(nil)
+	return &RawWriter{dir: dir, enc: enc}, err
+}
+
+func (w *RawWriter) Append(evs []*Event) error {
+	if len(evs) == 0 {
+		return nil
+	}
+	// 起動ごとに新しいファイルにする。壊れた末尾の後ろへは追記しない。
+	if w.f == nil || w.n >= rawSegmentBytes {
+		if err := w.Close(); err != nil {
+			return err
+		}
+		name := fmt.Sprintf("%019d.jsonl.zst", time.Now().UnixNano())
+		f, err := os.OpenFile(filepath.Join(w.dir, name), os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o644)
+		if err != nil {
+			return err
+		}
+		w.f, w.n = f, 0
+	}
+	var buf bytes.Buffer
+	for _, e := range evs {
+		buf.Write(e.Raw)
+		buf.WriteByte('\n')
+	}
+	frame := w.enc.EncodeAll(buf.Bytes(), nil)
+	if _, err := w.f.Write(frame); err != nil {
+		return err
+	}
+	w.n += int64(len(frame))
+	return w.f.Sync()
+}
+
+func (w *RawWriter) Close() error {
+	if w.f == nil {
+		return nil
+	}
+	err := w.f.Close()
+	w.f = nil
+	return err
+}
+
+// ReadRaw は正本の全行を古いファイルから順に渡す。
+func ReadRaw(dataDir string, fn func(line []byte) error) error {
+	files, err := filepath.Glob(filepath.Join(dataDir, "raw", "*.jsonl.zst"))
+	if err != nil {
+		return err
+	}
+	sort.Strings(files)
+	for _, name := range files {
+		if err := readRawFile(name, fn); err != nil {
+			return fmt.Errorf("%s: %w", name, err)
+		}
+	}
+	return nil
+}
+
+func readRawFile(name string, fn func([]byte) error) error {
+	f, err := os.Open(name)
+	if err != nil {
+		return err
+	}
+	defer f.Close()
+	dec, err := zstd.NewReader(f)
+	if err != nil {
+		return err
+	}
+	defer dec.Close()
+	err = eachLine(dec, fn)
+	if errors.Is(err, io.ErrUnexpectedEOF) {
+		fmt.Fprintf(os.Stderr, "%s: 末尾のフレームが途中で切れているため読み飛ばす\n", name)
+		return nil
+	}
+	return err
+}
+
+func eachLine(r io.Reader, fn func([]byte) error) error {
+	br := bufio.NewReaderSize(r, 1<<20)
+	for {
+		line, err := br.ReadBytes('\n')
+		if err != nil && err != io.EOF {
+			return err
+		}
+		if line = bytes.TrimSpace(line); len(line) > 0 {
+			if ferr := fn(line); ferr != nil {
+				return ferr
+			}
+		}
+		if err == io.EOF {
+			return nil
+		}
+	}
+}

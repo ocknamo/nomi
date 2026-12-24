@@ -1,0 +1,257 @@
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"reflect"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/coder/websocket"
+	"github.com/nbd-wtf/go-nostr"
+)
+
+var keyA, keyB = nostr.GeneratePrivateKey(), nostr.GeneratePrivateKey()
+
+func signed(t *testing.T, key string, kind int, content string, tags ...nostr.Tag) *Event {
+	t.Helper()
+	e := nostr.Event{Kind: kind, Content: content, CreatedAt: nostr.Now(), Tags: tags}
+	if e.Tags == nil {
+		e.Tags = nostr.Tags{}
+	}
+	if err := e.Sign(key); err != nil {
+		t.Fatal(err)
+	}
+	b, _ := encode(e)
+	out, err := ParseEvent(b)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return out
+}
+
+func TestNormalize(t *testing.T) {
+	for in, want := range map[string]string{
+		"ﾋﾞｯﾄｺｲﾝ ＢＴＣ":                                      "ビットコイン btc",
+		"見て https://example.com/a?b=cです\nnostr:npub1abcだよ": "見て です だよ",
+	} {
+		if got := Normalize(in); got != want {
+			t.Errorf("Normalize(%q) = %q, want %q", in, got, want)
+		}
+	}
+	got := QueryTerms(`"ＢＴＣ" 価格 language:ja btc https://example.com`)
+	if want := []string{"btc", "価格"}; !reflect.DeepEqual(got, want) {
+		t.Errorf("QueryTerms = %q, want %q", got, want)
+	}
+}
+
+func TestContainsAll(t *testing.T) {
+	for _, c := range []struct {
+		text, term string
+		want       bool
+	}{
+		{"he said again", "ai", false}, {"said ai", "ai", true}, {"生成aiの話", "ai", true}, {"#zaps", "zap", true},
+		{"ライトニングネットワーク", "ネット", true}, {"東京 京都", "東京都", false},
+	} {
+		if got := ContainsAll(c.text, []string{c.term}); got != c.want {
+			t.Errorf("ContainsAll(%q, %q) = %v", c.text, c.term, got)
+		}
+	}
+}
+
+// fakeQuickwit は投入された文書を覚え、failの回数だけ503を返す。
+type fakeQuickwit struct {
+	sync.Mutex
+	docs []doc
+	fail int
+}
+
+func (f *fakeQuickwit) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	f.Lock()
+	defer f.Unlock()
+	if f.fail > 0 {
+		f.fail--
+		w.WriteHeader(503)
+		return
+	}
+	dec := json.NewDecoder(r.Body)
+	for {
+		var d doc
+		if err := dec.Decode(&d); err == io.EOF {
+			break
+		} else if err != nil {
+			w.WriteHeader(400)
+			return
+		}
+		f.docs = append(f.docs, d)
+	}
+	fmt.Fprint(w, `{}`)
+}
+
+func TestIngest(t *testing.T) {
+	dir := t.TempDir()
+	qw := &fakeQuickwit{fail: 2}
+	srv := httptest.NewServer(qw)
+	defer srv.Close()
+	idx, _ := NewIndex(srv.URL, Bigram)
+	kv, err := OpenKV(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer kv.Close()
+	raw, _ := NewRawWriter(dir)
+	g := NewIngestor(kv, raw, idx)
+
+	good := signed(t, keyA, 1, "おはよう <b>&")
+	forged := []byte(strings.Replace(string(good.Raw), "おはよう", "偽物", 1))
+	del := signed(t, keyA, 5, "", nostr.Tag{"e", good.ID})
+	other := signed(t, keyA, 7, "+")
+	batch := []item{{raw: forged}, {raw: good.Raw}, {raw: good.Raw}, {raw: del.Raw}, {raw: other.Raw}, {raw: []byte("{")},
+		{cp: &checkpoint{'h', "wss://r", 123}}}
+	for range 2 { // 2回目はすべて既読になる
+		if err := g.flush(context.Background(), batch); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if len(qw.docs) != 1 || qw.docs[0].RawEvent != string(good.Raw) || qw.docs[0].SearchText != "おはよう <b>& " {
+		t.Errorf("indexed docs = %+v", qw.docs)
+	}
+	if g.Stored.Load() != 2 {
+		t.Errorf("stored = %d, want 2", g.Stored.Load())
+	}
+	if ok, _ := kv.Deleted(good.ID, good.PubKey); !ok {
+		t.Error("deletion not recorded")
+	}
+	if at, ok, _ := kv.Checkpoint('h', "wss://r"); !ok || at != 123 {
+		t.Errorf("checkpoint = %d %v", at, ok)
+	}
+
+	// 末尾が切れたファイルがあっても、残りの正本は読める。
+	raw.Close()
+	files, _ := filepath.Glob(filepath.Join(dir, "raw", "*"))
+	b, _ := os.ReadFile(files[0])
+	os.WriteFile(filepath.Join(dir, "raw", "0.jsonl.zst"), append(append([]byte{}, b...), b[:len(b)/2]...), 0o644)
+	var lines []string
+	if err := ReadRaw(dir, func(l []byte) error { lines = append(lines, string(l)); return nil }); err != nil {
+		t.Fatal(err)
+	}
+	if want := []string{string(good.Raw), string(del.Raw), string(good.Raw), string(del.Raw)}; !reflect.DeepEqual(lines, want) {
+		t.Errorf("raw lines = %d, want %d", len(lines), len(want))
+	}
+}
+
+type fakeSearch struct {
+	hits []*Event
+	last Query
+}
+
+func (f *fakeSearch) Search(_ context.Context, q Query, from, size int) ([]Hit, error) {
+	f.last = q
+	var out []Hit
+	for i := from; i < min(from+size, len(f.hits)); i++ {
+		out = append(out, Hit{ID: f.hits[i].ID, RawEvent: string(f.hits[i].Raw)})
+	}
+	return out, nil
+}
+
+type fakeDel map[string]bool
+
+func (f fakeDel) Deleted(id, pubkey string) (bool, error) { return f[id+pubkey], nil }
+
+func TestSearchFiltersAndRefills(t *testing.T) {
+	del := signed(t, keyA, 1, "猫 削除済み")
+	byOther := signed(t, keyA, 1, "猫 他人が削除を試みた")
+	dup := signed(t, keyA, 1, "猫 重複")
+	hits := []*Event{
+		del, byOther, dup, dup,
+		signed(t, keyB, 1, "猫 重複"), // 同じ本文
+		signed(t, keyA, 1, "猫 期限切れ", nostr.Tag{"expiration", "1700000000"}),
+		signed(t, keyA, 1, "犬"), // 索引の誤ヒット
+	}
+	for i := range 10 {
+		hits = append(hits, signed(t, keyB, 1, fmt.Sprintf("猫 %d", i)))
+	}
+	hits = append(hits, signed(t, keyA, 1, "猫 最後"))
+	b := signed(t, keyB, 1, "")
+	a := NewAdapter(&fakeSearch{hits: hits}, fakeDel{del.ID + del.PubKey: true, byOther.ID + b.PubKey: true})
+
+	contents := func(f *filter) (out []string) {
+		evs, err := a.search(context.Background(), f, time.Now())
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, e := range evs {
+			out = append(out, strings.TrimPrefix(e.Content, "猫 "))
+		}
+		return out
+	}
+	q := Query{Terms: []string{"猫"}}
+	want := []string{"他人が削除を試みた", "重複", "0", "1", "2", "3", "4", "最後"}
+	if got := contents(&filter{Query: q, limit: 8}); !reflect.DeepEqual(got, want) {
+		t.Errorf("got %q, want %q", got, want)
+	}
+	if got := contents(&filter{Query: q, limit: 3}); !reflect.DeepEqual(got, want[:3]) {
+		t.Errorf("limit 3: got %q", got)
+	}
+	q.Authors = []string{b.PubKey}
+	if got := contents(&filter{Query: q, limit: 100}); len(got) != 13 {
+		t.Errorf("authors: got %d, want 13 (no per-author cap)", len(got))
+	}
+}
+
+func TestAdapterProtocol(t *testing.T) {
+	ev := signed(t, keyA, 1, "ビットコイン <&>")
+	fs := &fakeSearch{hits: []*Event{ev}}
+	srv := httptest.NewServer(NewAdapter(fs, fakeDel{}))
+	defer srv.Close()
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	ws, _, err := websocket.Dial(ctx, srv.URL, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ws.CloseNow()
+
+	event := `["EVENT","s",` + string(ev.Raw) + `]`
+	eose := `["EOSE","s"]`
+	pk := strings.Repeat("a", 64)
+	for _, c := range []struct {
+		send string
+		want []string // 前方一致
+	}{
+		{`["REQ","s",{"search":"ビットコイン"}]`, []string{event, eose}},
+		{`["REQ","s",{"kinds":[0,1],"search":"ビットコイン","authors":["` + pk + `"],"since":1,"until":2}]`, []string{event, eose}},
+		{`["REQ","s",{"search":"ビットコイン"},{"search":"ビットコイン"}]`, []string{event, eose}},
+		{`["REQ","s",{"kinds":[0],"search":"x"}]`, []string{eose}},
+		{`["REQ","s",{"search":"x","limit":0}]`, []string{eose}},
+		{`["REQ","s",{"search":"x","authors":[]}]`, []string{eose}},
+		{`["REQ","s",{"search":"language:ja"}]`, []string{eose}},
+		{`["REQ","s",{"kinds":[1]}]`, []string{`["CLOSED","s","unsupported:`}},
+		{`["REQ","s",{"search":"x","#t":["a"]}]`, []string{`["CLOSED","s","unsupported:`}},
+		{`["REQ","s",{"search":"x","authors":["A"]}]`, []string{`["CLOSED","s","invalid:`}},
+		{`["REQ","s",{"search":"` + strings.Repeat("x", 300) + `"}]`, []string{`["CLOSED","s","invalid:`}},
+		{`["EVENT",` + string(ev.Raw) + `]`, []string{`["OK","` + ev.ID + `",false,"blocked:`}},
+		{`nonsense`, []string{`["NOTICE",`}},
+	} {
+		if err := ws.Write(ctx, websocket.MessageText, []byte(c.send)); err != nil {
+			t.Fatal(err)
+		}
+		for _, want := range c.want {
+			_, got, err := ws.Read(ctx)
+			if err != nil || !strings.HasPrefix(string(got), want) {
+				t.Fatalf("%s:\n got %s (%v)\nwant %s", c.send, got, err, want)
+			}
+		}
+	}
+	if fs.last.Terms[0] != "ビットコイン" {
+		t.Errorf("last query = %+v", fs.last)
+	}
+}

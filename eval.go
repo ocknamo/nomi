@@ -1,0 +1,244 @@
+package main
+
+import (
+	"context"
+	"fmt"
+	"os"
+	"runtime"
+	"sort"
+	"strings"
+	"sync"
+	"time"
+)
+
+const (
+	evalMaxHits = 2000 // 正解と照合する件数の上限(新しい順)
+	evalRepeats = 5
+)
+
+type evalQuery struct {
+	text  string
+	terms []string
+	truth map[string]int64 // 正解のID → created_at
+}
+
+type evalScore struct {
+	hits, good, truth int // 照合した期間での件数
+	total             int // 索引が返した全件数
+	returned          int // Adapterが返した件数
+	first             time.Duration
+}
+
+// eval は正本の全件走査(ContainsAll)を正解として、2方式を比べる。
+func eval(ctx context.Context, data, base, queryFile string) error {
+	b, err := os.ReadFile(queryFile)
+	if err != nil {
+		return err
+	}
+	var qs []*evalQuery
+	for _, l := range strings.Split(string(b), "\n") {
+		if l = strings.TrimSpace(l); l != "" && !strings.HasPrefix(l, "#") {
+			qs = append(qs, &evalQuery{l, QueryTerms(l), map[string]int64{}})
+		}
+	}
+	docs, err := findTruth(data, qs)
+	if err != nil {
+		return err
+	}
+	fmt.Printf("正本のkind 1: %d件、検索語: %d件\n", docs, len(qs))
+	fmt.Println("\n| 方式 | ヒットした検索語 | 平均再現率 | 平均適合率(索引のみ) | Adapterの平均件数(最大20) | 索引容量 | 1件あたり | p50 | p95 | 初回の最大 |")
+	fmt.Println("| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |")
+
+	scores := map[string][]evalScore{}
+	for _, tok := range tokenizers {
+		x, err := NewIndex(base, tok)
+		if err != nil {
+			return err
+		}
+		st, err := x.Stats(ctx)
+		if err != nil {
+			return err
+		}
+		if st.Docs != int64(docs) {
+			return fmt.Errorf("%sの公開済み件数は%d件で、正本と一致しない(索引の確定を待つか、reindexする)", x.ID(), st.Docs)
+		}
+		ss, lat, err := evalIndex(ctx, x, qs)
+		if err != nil {
+			return err
+		}
+		scores[tok] = ss
+		var hitQ, judged, nP, returned int
+		var sumR, sumP float64
+		var first time.Duration
+		for i, s := range ss {
+			first = max(first, s.first)
+			if s.hits > 0 {
+				nP++
+				sumP += ratio(s.good, s.hits)
+			}
+			if len(qs[i].truth) > 0 {
+				judged++
+				sumR += ratio(s.good, s.truth)
+				returned += s.returned
+				if s.good > 0 {
+					hitQ++
+				}
+			}
+		}
+		fmt.Printf("| %s | %d/%d | %.1f%% | %.1f%% | %.1f | %.0f MB | %.0f B | %.0f ms | %.0f ms | %.0f ms |\n", tok, hitQ, judged,
+			100*sumR/float64(judged), 100*sumP/float64(nP), float64(returned)/float64(judged),
+			float64(st.Bytes)/1e6, ratio(int(st.Bytes), int(st.Docs)), ms(lat[len(lat)/2]), ms(lat[len(lat)*95/100]), ms(first))
+	}
+	fmt.Print("\n| 検索語 | 正解数 |")
+	for _, t := range tokenizers {
+		fmt.Printf(" %s: 索引の件数 | 再現率 | 適合率 | Adapter |", t)
+	}
+	fmt.Println("\n| --- | --- |" + strings.Repeat(" --- | --- | --- | --- |", len(tokenizers)))
+	for i, q := range qs {
+		fmt.Printf("| %s | %d |", q.text, len(q.truth))
+		for _, t := range tokenizers {
+			s := scores[t][i]
+			fmt.Printf(" %d | %s | %s | %d |", s.total, pct(s.good, s.truth), pct(s.good, s.hits), s.returned)
+		}
+		fmt.Println()
+	}
+	return nil
+}
+
+func evalIndex(ctx context.Context, x *Index, qs []*evalQuery) ([]evalScore, []time.Duration, error) {
+	out := make([]evalScore, len(qs))
+	var lat []time.Duration
+	adapter := NewAdapter(x, noDeletions{})
+	for i, q := range qs {
+		f := &filter{Query: Query{Terms: q.terms}, limit: defaultLimit}
+		for r := range evalRepeats {
+			t := time.Now()
+			evs, err := adapter.search(ctx, f, t)
+			if err != nil {
+				return nil, nil, fmt.Errorf("%s: %w", q.text, err)
+			}
+			d := time.Since(t)
+			lat = append(lat, d)
+			if r == 0 {
+				out[i].returned, out[i].first = len(evs), d
+			}
+		}
+	}
+	sort.Slice(lat, func(i, j int) bool { return lat[i] < lat[j] })
+
+	errs := make([]error, len(qs))
+	var wg sync.WaitGroup
+	slots := make(chan struct{}, runtime.NumCPU())
+	for i, q := range qs {
+		wg.Go(func() {
+			slots <- struct{}{}
+			defer func() { <-slots }()
+			s := &out[i]
+			hits, total, err := x.Newest(ctx, Query{Terms: q.terms}, evalMaxHits)
+			if err != nil {
+				errs[i] = err
+				return
+			}
+			s.total = total
+			// 上限で切れたときは、全件がそろっている期間だけで照合する。
+			var since int64
+			if total > len(hits) {
+				since = hits[len(hits)-1].CreatedAt + 1
+			}
+			for _, h := range hits {
+				if h.CreatedAt >= since {
+					s.hits++
+					if _, ok := q.truth[h.ID]; ok {
+						s.good++
+					}
+				}
+			}
+			for _, at := range q.truth {
+				if at >= since {
+					s.truth++
+				}
+			}
+		})
+	}
+	wg.Wait()
+	for i, err := range errs {
+		if err != nil {
+			return nil, nil, fmt.Errorf("%s: %w", qs[i].text, err)
+		}
+	}
+	return out, lat, nil
+}
+
+// findTruth は正本を並列に走査して各検索語の正解を集め、kind 1の件数を返す。
+func findTruth(data string, qs []*evalQuery) (int, error) {
+	var mu sync.Mutex
+	var wg sync.WaitGroup
+	seen := map[string]bool{}
+	var firstErr error
+	chunks := make(chan [][]byte, 8)
+	for range runtime.NumCPU() {
+		wg.Go(func() {
+			for chunk := range chunks {
+				for _, line := range chunk {
+					e, err := ParseEvent(line)
+					if err != nil || e.Kind != 1 {
+						if err != nil {
+							mu.Lock()
+							firstErr = err
+							mu.Unlock()
+						}
+						continue
+					}
+					text := Normalize(e.Content)
+					var match []*evalQuery
+					for _, q := range qs {
+						if ContainsAll(text, q.terms) {
+							match = append(match, q)
+						}
+					}
+					mu.Lock()
+					seen[e.ID] = true
+					for _, q := range match {
+						q.truth[e.ID] = int64(e.CreatedAt)
+					}
+					mu.Unlock()
+				}
+			}
+		})
+	}
+	var chunk [][]byte
+	err := ReadRaw(data, func(line []byte) error {
+		if chunk = append(chunk, line); len(chunk) == 1000 {
+			chunks <- chunk
+			chunk = nil
+		}
+		return nil
+	})
+	chunks <- chunk
+	close(chunks)
+	wg.Wait()
+	if err == nil {
+		err = firstErr
+	}
+	return len(seen), err
+}
+
+type noDeletions struct{}
+
+func (noDeletions) Deleted(string, string) (bool, error) { return false, nil }
+
+func ms(d time.Duration) float64 { return float64(d.Microseconds()) / 1000 }
+
+func ratio(a, b int) float64 {
+	if b == 0 {
+		return 0
+	}
+	return float64(a) / float64(b)
+}
+
+func pct(a, b int) string {
+	if b == 0 {
+		return "-"
+	}
+	return fmt.Sprintf("%.0f%%", 100*ratio(a, b))
+}

@@ -1,0 +1,76 @@
+package main
+
+import (
+	"bytes"
+	"encoding/json"
+	"errors"
+	"strconv"
+	"time"
+
+	"github.com/nbd-wtf/go-nostr"
+)
+
+const (
+	maxEventBytes = 256 << 10
+	// Quickwitのunix_timestampが秒として解釈できる下限(1972-04-13)。
+	minCreatedAt = 72_057_595
+)
+
+// Event は元のJSONと、それを解釈した結果の組。Rawは署名を含む1行のJSON。
+type Event struct {
+	nostr.Event
+	Raw []byte
+}
+
+func ParseEvent(raw []byte) (*Event, error) {
+	if len(raw) > maxEventBytes {
+		return nil, errors.New("event too large")
+	}
+	var buf bytes.Buffer
+	if err := json.Compact(&buf, raw); err != nil {
+		return nil, err
+	}
+	e := &Event{Raw: buf.Bytes()}
+	if err := json.Unmarshal(e.Raw, &e.Event); err != nil {
+		return nil, err
+	}
+	if !nostr.IsValid32ByteHex(e.ID) || !nostr.IsValid32ByteHex(e.PubKey) {
+		return nil, errors.New("bad id or pubkey")
+	}
+	return e, nil
+}
+
+// Valid はIDと署名、時刻の範囲を検証する。
+func (e *Event) Valid() bool {
+	if e.CreatedAt < minCreatedAt || e.CreatedAt.Time().After(time.Now().Add(24*time.Hour)) {
+		return false
+	}
+	if !e.CheckID() {
+		return false
+	}
+	ok, err := e.CheckSignature()
+	return ok && err == nil
+}
+
+// Expired はNIP-40の期限を過ぎているかを返す。
+func (e *Event) Expired(now time.Time) bool {
+	for _, t := range e.Tags {
+		if len(t) >= 2 && t[0] == "expiration" {
+			if exp, err := strconv.ParseInt(t[1], 10, 64); err == nil && exp <= now.Unix() {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// DeletedIDs はkind 5が対象とするイベントID(eタグ)を返す。
+func (e *Event) DeletedIDs() []string {
+	var ids []string
+	for _, t := range e.Tags {
+		if len(t) >= 2 && t[0] == "e" && nostr.IsValid32ByteHex(t[1]) {
+			ids = append(ids, t[1])
+		}
+	}
+	return ids
+}

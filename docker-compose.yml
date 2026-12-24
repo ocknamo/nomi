@@ -1,0 +1,37 @@
+services:
+  quickwit:
+    image: quickwit/quickwit:0.9.3
+    command: run
+    restart: unless-stopped
+    environment:
+      QW_CONFIG: /quickwit/config/nomi.yaml
+      QW_DISABLE_TELEMETRY: "1"
+    volumes:
+      - ./quickwit.yaml:/quickwit/config/nomi.yaml:ro
+      - ./data/quickwit:/quickwit/qwdata
+    mem_limit: 8g
+    # REST APIに認証がないため、ポートは公開せず内部ネットワークだけに置く。
+    networks: [internal]
+
+  nomi:
+    build: .
+    restart: unless-stopped
+    depends_on: [quickwit]
+    environment:
+      NOMI_DATA: /data
+      NOMI_QUICKWIT: http://quickwit:7280
+      NOMI_TOKENIZER: ${NOMI_TOKENIZER:-bigram}
+      NOMI_LISTEN: 0.0.0.0:7777
+      NOMI_RELAYS: ${NOMI_RELAYS:-wss://yabu.me,wss://x.kojira.io}
+    volumes:
+      - ./data/nomi:/data
+    mem_limit: 1g
+    networks: [internal, public]
+    ports:
+      # 既定は本体からの接続だけを許可する。LANに公開するときは .env で NOMI_BIND=0.0.0.0 とする。
+      - "${NOMI_BIND:-127.0.0.1}:7777:7777"
+
+networks:
+  internal:
+    internal: true
+  public:

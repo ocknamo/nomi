@@ -1,0 +1,16 @@
+# Umbrel Home(4コア、16GB)で、Quickwitのコンテナ上限を8GBとする場合の設定。
+version: 0.8
+cluster_id: nomi
+node_id: nomi-1
+listen_address: 0.0.0.0
+# 単一ノードのため、自分自身とだけ通信する。
+advertise_address: 127.0.0.1
+data_dir: /quickwit/qwdata
+indexer:
+  merge_concurrency: 1
+ingest_api:
+  max_queue_memory_usage: 512MiB
+  max_queue_disk_usage: 4GiB
+searcher:
+  fast_field_cache_capacity: 512M
+  split_footer_cache_capacity: 256M
