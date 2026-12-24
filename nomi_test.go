@@ -114,12 +114,19 @@ func TestIngest(t *testing.T) {
 	forged := []byte(strings.Replace(string(good.Raw), "おはよう", "偽物", 1))
 	del := signed(t, keyA, 5, "", nostr.Tag{"e", good.ID})
 	other := signed(t, keyA, 7, "+")
-	batch := []item{{raw: forged}, {raw: good.Raw}, {raw: good.Raw}, {raw: del.Raw}, {raw: other.Raw}, {raw: []byte("{")},
-		{cp: &checkpoint{'h', "wss://r", 123}}}
-	for range 2 { // 2回目はすべて既読になる
+	flush := func(raws ...[]byte) {
+		t.Helper()
+		batch := []item{{cp: &checkpoint{'h', "wss://r", 123}}}
+		for _, r := range raws {
+			batch = append(batch, item{raw: r})
+		}
 		if err := g.flush(context.Background(), batch); err != nil {
 			t.Fatal(err)
 		}
+	}
+	for range 2 { // 2回目はすべて既読になる
+		flush(forged, good.Raw, good.Raw, other.Raw, []byte("{"))
+		flush(del.Raw)
 	}
 	if len(qw.docs) != 1 || qw.docs[0].RawEvent != string(good.Raw) || qw.docs[0].SearchText != "おはよう <b>& " {
 		t.Errorf("indexed docs = %+v", qw.docs)
@@ -130,21 +137,42 @@ func TestIngest(t *testing.T) {
 	if ok, _ := kv.Deleted(good.ID, good.PubKey); !ok {
 		t.Error("deletion not recorded")
 	}
+	want := []deletion{{good.ID, good.PubKey}}
+	if q, _ := kv.Queued(time.Now().Unix()+1, 10); !reflect.DeepEqual(q, want) {
+		t.Errorf("queued = %v, want %v", q, want)
+	}
+	if q, _ := kv.Queued(time.Now().Unix()-60, 10); len(q) != 0 {
+		t.Errorf("queued before = %v, want none", q)
+	}
+	if err := kv.Unqueue(want); err != nil {
+		t.Fatal(err)
+	}
 	if at, ok, _ := kv.Checkpoint('h', "wss://r"); !ok || at != 123 {
 		t.Errorf("checkpoint = %d %v", at, ok)
 	}
 
-	// 末尾が切れたファイルがあっても、残りの正本は読める。
+	// 最後のフレーム(del)の途中で切れたファイルがあっても、残りの正本は読める。
 	raw.Close()
 	files, _ := filepath.Glob(filepath.Join(dir, "raw", "*"))
 	b, _ := os.ReadFile(files[0])
-	os.WriteFile(filepath.Join(dir, "raw", "0.jsonl.zst"), append(append([]byte{}, b...), b[:len(b)/2]...), 0o644)
+	os.WriteFile(filepath.Join(dir, "raw", "0.jsonl.zst"), append(append([]byte{}, b...), b[:len(b)-5]...), 0o644)
 	var lines []string
 	if err := ReadRaw(dir, func(l []byte) error { lines = append(lines, string(l)); return nil }); err != nil {
 		t.Fatal(err)
 	}
-	if want := []string{string(good.Raw), string(del.Raw), string(good.Raw), string(del.Raw)}; !reflect.DeepEqual(lines, want) {
+	if want := []string{string(good.Raw), string(del.Raw), string(good.Raw), string(good.Raw), string(del.Raw)}; !reflect.DeepEqual(lines, want) {
 		t.Errorf("raw lines = %d, want %d", len(lines), len(want))
+	}
+
+	// 削除が先に、または同じバッチで届いた投稿は索引に入れず、消す予定にも積まない。
+	late, same, byOther := signed(t, keyA, 1, "後から届く"), signed(t, keyA, 1, "同時に届く"), signed(t, keyA, 1, "他人の削除")
+	flush(signed(t, keyA, 5, "", nostr.Tag{"e", late.ID}).Raw)
+	flush(late.Raw, same.Raw, byOther.Raw, signed(t, keyA, 5, "", nostr.Tag{"e", same.ID}).Raw, signed(t, keyB, 5, "", nostr.Tag{"e", byOther.ID}).Raw)
+	if len(qw.docs) != 2 || qw.docs[1].ID != byOther.ID {
+		t.Errorf("indexed docs = %+v", qw.docs)
+	}
+	if q, _ := kv.Queued(time.Now().Unix()+1, 10); len(q) != 0 {
+		t.Errorf("queued = %v, want none", q)
 	}
 }
 

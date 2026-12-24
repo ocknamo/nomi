@@ -11,7 +11,10 @@ import (
 )
 
 const (
-	pageLimit = 500
+	// リレー側の上限が小さければ、その件数で返ってくる。
+	pageLimit = 1000
+	// 過去分を遡るとき、リレーに負荷をかけ続けないようページごとに休む時間。
+	pagePause = 100 * time.Millisecond
 	// 再接続時に、遅れて届いたイベントを拾うために重ねて取得する秒数。
 	overlapSec = 600
 )
@@ -96,6 +99,9 @@ func pageBack(ctx context.Context, url string, until, since int64, out chan<- it
 		}
 		if !onPage(until) {
 			return nil
+		}
+		if err := sleep(ctx, pagePause); err != nil {
+			return err
 		}
 	}
 	return nil

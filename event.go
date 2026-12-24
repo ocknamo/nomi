@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"strconv"
@@ -38,6 +39,12 @@ func ParseEvent(raw []byte) (*Event, error) {
 		return nil, errors.New("bad id or pubkey")
 	}
 	return e, nil
+}
+
+// Key は全件のIDをメモリに持つときのための、文字列より小さい表現。
+func (e *Event) Key() (k [32]byte) {
+	_, _ = hex.Decode(k[:], []byte(e.ID))
+	return k
 }
 
 // Valid はIDと署名、時刻の範囲を検証する。

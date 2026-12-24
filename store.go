@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/cockroachdb/pebble"
+	"github.com/cockroachdb/pebble/bloom"
 	"github.com/klauspost/compress/zstd"
 )
 
@@ -21,11 +22,17 @@ import (
 //
 //	s<id>          既読ID
 //	d<id><pubkey>  kind 5による削除(対象IDと削除者の組)
+//	q<id><pubkey>  索引に入った後で削除され、Quickwitから消すのを待つもの。値は受け取った時刻
 //	h<url>, l<url> リレーごとに取得済みの期間の新しい端と古い端
 type KV struct{ db *pebble.DB }
 
 func OpenKV(dir string) (*KV, error) {
-	db, err := pebble.Open(filepath.Join(dir, "kv"), &pebble.Options{Logger: quietLogger{}})
+	// 照合の大半は未読のIDなので、ブルームフィルタでディスクを読まずに済ませる。
+	opts := &pebble.Options{Logger: quietLogger{}, Levels: make([]pebble.LevelOptions, 7)}
+	for i := range opts.Levels {
+		opts.Levels[i].FilterPolicy = bloom.FilterPolicy(10)
+	}
+	db, err := pebble.Open(filepath.Join(dir, "kv"), opts)
 	if err != nil {
 		return nil, fmt.Errorf("open kv (別のnomiが起動中でないか確認): %w", err)
 	}
@@ -69,11 +76,50 @@ func (k *KV) Commit(evs []*Event, cps []checkpoint) error {
 		if e.Kind == 5 {
 			for _, id := range e.DeletedIDs() {
 				_ = b.Set(delKey(id, e.PubKey), nil, nil)
+				seen, err := k.Seen(id)
+				if err != nil {
+					return err
+				}
+				if seen {
+					key := delKey(id, e.PubKey)
+					key[0] = 'q'
+					_ = b.Set(key, timeValue(time.Now().Unix()), nil)
+				}
 			}
 		}
 	}
 	for _, c := range cps {
-		_ = b.Set(append([]byte{c.edge}, c.relay...), binary.BigEndian.AppendUint64(nil, uint64(c.at)), nil)
+		_ = b.Set(append([]byte{c.edge}, c.relay...), timeValue(c.at), nil)
+	}
+	return b.Commit(pebble.Sync)
+}
+
+func timeValue(at int64) []byte { return binary.BigEndian.AppendUint64(nil, uint64(at)) }
+
+type deletion struct{ id, pubkey string }
+
+// Queued はbeforeより前に積まれた削除待ちをlimit件まで返す。
+func (k *KV) Queued(before int64, limit int) (out []deletion, err error) {
+	it, err := k.db.NewIter(&pebble.IterOptions{LowerBound: []byte{'q'}, UpperBound: []byte{'q' + 1}})
+	if err != nil {
+		return nil, err
+	}
+	defer it.Close()
+	for it.First(); it.Valid() && len(out) < limit; it.Next() {
+		if int64(binary.BigEndian.Uint64(it.Value())) < before {
+			out = append(out, deletion{hex.EncodeToString(it.Key()[1:33]), hex.EncodeToString(it.Key()[33:65])})
+		}
+	}
+	return out, it.Error()
+}
+
+func (k *KV) Unqueue(ds []deletion) error {
+	b := k.db.NewBatch()
+	defer b.Close()
+	for _, d := range ds {
+		key := delKey(d.id, d.pubkey)
+		key[0] = 'q'
+		_ = b.Delete(key, nil)
 	}
 	return b.Commit(pebble.Sync)
 }

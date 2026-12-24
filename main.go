@@ -23,7 +23,10 @@ const usage = `usage: nomi <command> [flags]
   backfill [-count N]      NOMI_RELAYSから過去に遡って取り込む(中断しても続きから再開)
   import [file.jsonl]      JSONL(nosdumpの出力など)を取り込む。省略時は標準入力
   reindex [-kv]            正本からインデックスを作り直す。-kvで既読IDと削除の記録も復元
-  eval [-queries file]     両方のトークナイザを正本の全件走査と比べて評価する
+  purge                    削除済みの投稿をQuickwitから消す(serve中は1日1回、自動で行う)
+  eval [-queries file] [-tokenizers a,b]
+                           各方式の検索結果を、正本の全件走査と比べて評価する
+  bench [-queries file]    検索の速度だけを測る(serveやbackfillの実行中も使える)
 
 環境変数:
   NOMI_DATA       データの保存先(既定 ./data)
@@ -103,10 +106,24 @@ func run(ctx context.Context, cmd string, args []string, data string, idx *Index
 		withKV := fs.Bool("kv", false, "既読IDと削除の記録も復元する")
 		_ = fs.Parse(args)
 		return reindex(ctx, data, idx, *withKV)
+	case "purge":
+		_ = fs.Parse(args)
+		kv, err := OpenKV(data)
+		if err != nil {
+			return err
+		}
+		defer kv.Close()
+		return Purge(ctx, kv, idx, time.Now().Unix()+1)
 	case "eval":
 		queries := fs.String("queries", "eval/queries.txt", "検索語のファイル(1行1件)")
+		toks := fs.String("tokenizers", strings.Join(tokenizers, ","), "評価する方式(カンマ区切り)")
 		_ = fs.Parse(args)
-		return eval(ctx, data, idx.base, *queries)
+		return eval(ctx, data, idx.base, *queries, strings.Split(*toks, ","))
+	case "bench":
+		queries := fs.String("queries", "eval/queries.txt", "検索語のファイル(1行1件)")
+		repeat := fs.Int("repeat", 5, "2巡目以降に繰り返す回数")
+		_ = fs.Parse(args)
+		return bench(ctx, idx, *queries, *repeat)
 	}
 	fmt.Fprint(os.Stderr, usage)
 	return fmt.Errorf("unknown command %q", cmd)
@@ -166,6 +183,7 @@ func serve(ctx context.Context, data string, idx *Index) error {
 		for _, url := range relays() {
 			wg.Go(func() { Follow(ctx, g.kv, url, g.in) })
 		}
+		wg.Go(func() { purgeDaily(ctx, g.kv, idx) })
 		<-ctx.Done()
 		wg.Wait()
 		_ = srv.Close()
@@ -185,15 +203,25 @@ func reindex(ctx context.Context, data string, idx *Index, withKV bool) error {
 		}
 		defer kv.Close()
 	}
+	start := time.Now()
+	deleted, err := readDeletions(data)
+	if err != nil {
+		return err
+	}
 	if err := idx.Recreate(ctx); err != nil {
 		return err
 	}
-	start := time.Now()
 	// 停止のタイミングによっては正本にも重複が入るため、ここで除く。
-	seen := map[string]bool{}
+	seen := map[[32]byte]struct{}{}
 	var batch []*Event
 	flush := func() error {
-		if err := idx.Ingest(ctx, batch); err != nil {
+		var alive []*Event
+		for _, e := range batch {
+			if !deleted[deletion{e.ID, e.PubKey}] {
+				alive = append(alive, e)
+			}
+		}
+		if err := idx.Ingest(ctx, alive); err != nil {
 			return err
 		}
 		if kv != nil {
@@ -204,15 +232,15 @@ func reindex(ctx context.Context, data string, idx *Index, withKV bool) error {
 		batch = batch[:0]
 		return nil
 	}
-	err := ReadRaw(data, func(line []byte) error {
+	err = ReadRaw(data, func(line []byte) error {
 		e, err := ParseEvent(line)
 		if err != nil {
 			return err
 		}
-		if seen[e.ID] {
+		if _, ok := seen[e.Key()]; ok {
 			return nil
 		}
-		seen[e.ID] = true
+		seen[e.Key()] = struct{}{}
 		if batch = append(batch, e); len(batch) >= batchEvents {
 			return flush()
 		}

@@ -8,6 +8,8 @@ advertise_address: 127.0.0.1
 data_dir: /quickwit/qwdata
 indexer:
   merge_concurrency: 1
+  # マージ待ちの索引の控え。既定は100GBで、同じSSD上に索引を二重に持つことになる。
+  split_store_max_num_bytes: 10G
 ingest_api:
   max_queue_memory_usage: 512MiB
   max_queue_disk_usage: 4GiB

@@ -10,6 +10,7 @@ import (
 	"log"
 	"net/http"
 	"net/url"
+	"strings"
 	"text/template"
 	"time"
 	"unicode/utf8"
@@ -195,6 +196,7 @@ type Query struct {
 
 type Hit struct {
 	ID        string `json:"id"`
+	PubKey    string `json:"pubkey"`
 	CreatedAt int64  `json:"created_at"`
 	RawEvent  string `json:"raw_event"`
 }
@@ -208,6 +210,34 @@ func (x *Index) Search(ctx context.Context, q Query, from, size int) ([]Hit, err
 // Newest は一致した全件数と、新しい順にsize件のIDを返す。
 func (x *Index) Newest(ctx context.Context, q Query, size int) (hits []Hit, total int, err error) {
 	return x.search(ctx, q, 0, size, "id,created_at", "created_at")
+}
+
+// Indexed は、索引に実際に入っているものだけを返す。
+func (x *Index) Indexed(ctx context.Context, ds []deletion) (ids []string, err error) {
+	want := map[deletion]bool{}
+	var q Query
+	for _, d := range ds {
+		want[d] = true
+		q.IDs = append(q.IDs, d.id)
+	}
+	hits, _, err := x.search(ctx, q, 0, 10*len(ds), "id,pubkey", "created_at")
+	for _, h := range hits {
+		if d := (deletion{h.ID, h.PubKey}); want[d] {
+			delete(want, d) // 同じIDが二重に入っていても1回だけ
+			ids = append(ids, h.ID)
+		}
+	}
+	return ids, err
+}
+
+// Delete は削除タスクを1つ積む。Quickwitが後で索引を書き直すまで、データは残る。
+func (x *Index) Delete(ctx context.Context, ids []string) error {
+	body, err := json.Marshal(map[string]string{"query": "id:IN [" + strings.Join(ids, " ") + "]"})
+	if err != nil {
+		return err
+	}
+	_, err = x.do(ctx, "POST", "/"+x.ID()+"/delete-tasks", "application/json", body)
+	return err
 }
 
 func (x *Index) search(ctx context.Context, q Query, from, size int, include string, sortBy ...string) (hits []Hit, total int, err error) {

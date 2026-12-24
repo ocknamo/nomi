@@ -29,17 +29,70 @@ type evalScore struct {
 	first             time.Duration
 }
 
-// eval は正本の全件走査(ContainsAll)を正解として、2方式を比べる。
-func eval(ctx context.Context, data, base, queryFile string) error {
-	b, err := os.ReadFile(queryFile)
+func readQueries(file string) ([]*evalQuery, error) {
+	b, err := os.ReadFile(file)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	var qs []*evalQuery
 	for _, l := range strings.Split(string(b), "\n") {
 		if l = strings.TrimSpace(l); l != "" && !strings.HasPrefix(l, "#") {
 			qs = append(qs, &evalQuery{l, QueryTerms(l), map[string]int64{}})
 		}
+	}
+	if len(qs) == 0 {
+		return nil, fmt.Errorf("%s: 検索語がない", file)
+	}
+	return qs, nil
+}
+
+// bench はAdapterの検索処理の時間を、1巡目と2巡目以降に分けて測る。
+func bench(ctx context.Context, x *Index, queryFile string, repeat int) error {
+	qs, err := readQueries(queryFile)
+	if err != nil {
+		return err
+	}
+	st, err := x.Stats(ctx)
+	if err != nil {
+		return err
+	}
+	fmt.Printf("%s: %d件、%.0f MB(%.0f B/件)\n", x.ID(), st.Docs, float64(st.Bytes)/1e6, ratio(int(st.Bytes), int(st.Docs)))
+	adapter := NewAdapter(x, noDeletions{})
+	pass := func(n int, name string) error {
+		type timing struct {
+			q string
+			d time.Duration
+		}
+		var ts []timing
+		for range n {
+			for _, q := range qs {
+				t := time.Now()
+				if _, err := adapter.search(ctx, &filter{Query: Query{Terms: q.terms}, limit: defaultLimit}, t); err != nil {
+					return fmt.Errorf("%s: %w", q.text, err)
+				}
+				ts = append(ts, timing{q.text, time.Since(t)})
+			}
+		}
+		if len(ts) == 0 {
+			return nil
+		}
+		sort.Slice(ts, func(i, j int) bool { return ts[i].d < ts[j].d })
+		last := ts[len(ts)-1]
+		fmt.Printf("%s(%d回): p50 %.0f ms、p95 %.0f ms、最大 %.0f ms(%s)\n", name, len(ts),
+			ms(ts[len(ts)/2].d), ms(ts[len(ts)*95/100].d), ms(last.d), last.q)
+		return nil
+	}
+	if err := pass(1, "1巡目"); err != nil {
+		return err
+	}
+	return pass(repeat, "2巡目以降")
+}
+
+// eval は正本の全件走査(ContainsAll)を正解として、各方式を評価する。
+func eval(ctx context.Context, data, base, queryFile string, tokenizers []string) error {
+	qs, err := readQueries(queryFile)
+	if err != nil {
+		return err
 	}
 	docs, err := findTruth(data, qs)
 	if err != nil {
@@ -173,7 +226,12 @@ func evalIndex(ctx context.Context, x *Index, qs []*evalQuery) ([]evalScore, []t
 func findTruth(data string, qs []*evalQuery) (int, error) {
 	var mu sync.Mutex
 	var wg sync.WaitGroup
-	seen := map[string]bool{}
+	// 削除済みの投稿は、索引に入っていないか、消されるのを待っている。
+	deleted, err := readDeletions(data)
+	if err != nil {
+		return 0, err
+	}
+	seen := map[[32]byte]struct{}{}
 	var firstErr error
 	chunks := make(chan [][]byte, 8)
 	for range runtime.NumCPU() {
@@ -189,6 +247,9 @@ func findTruth(data string, qs []*evalQuery) (int, error) {
 						}
 						continue
 					}
+					if deleted[deletion{e.ID, e.PubKey}] {
+						continue
+					}
 					text := Normalize(e.Content)
 					var match []*evalQuery
 					for _, q := range qs {
@@ -197,7 +258,7 @@ func findTruth(data string, qs []*evalQuery) (int, error) {
 						}
 					}
 					mu.Lock()
-					seen[e.ID] = true
+					seen[e.Key()] = struct{}{}
 					for _, q := range match {
 						q.truth[e.ID] = int64(e.CreatedAt)
 					}
@@ -207,7 +268,7 @@ func findTruth(data string, qs []*evalQuery) (int, error) {
 		})
 	}
 	var chunk [][]byte
-	err := ReadRaw(data, func(line []byte) error {
+	err = ReadRaw(data, func(line []byte) error {
 		if chunk = append(chunk, line); len(chunk) == 1000 {
 			chunks <- chunk
 			chunk = nil

@@ -107,7 +107,11 @@ func (g *Ingestor) flush(ctx context.Context, batch []item) error {
 	if err := g.raw.Append(evs); err != nil {
 		return err
 	}
-	if err := g.idx.Ingest(ctx, evs); err != nil {
+	alive, err := g.withoutDeleted(evs)
+	if err != nil {
+		return err
+	}
+	if err := g.idx.Ingest(ctx, alive); err != nil {
 		return err
 	}
 	if err := g.kv.Commit(evs, cps); err != nil {
@@ -115,6 +119,30 @@ func (g *Ingestor) flush(ctx context.Context, batch []item) error {
 	}
 	g.Stored.Add(int64(len(evs)))
 	return nil
+}
+
+// withoutDeleted は、削除が先に(または同じバッチで)届いている投稿を除く。
+// 索引に入れなければ、後で消す必要もない。
+func (g *Ingestor) withoutDeleted(evs []*Event) ([]*Event, error) {
+	inBatch := map[deletion]bool{}
+	for _, e := range evs {
+		if e.Kind == 5 {
+			for _, id := range e.DeletedIDs() {
+				inBatch[deletion{id, e.PubKey}] = true
+			}
+		}
+	}
+	var out []*Event
+	for _, e := range evs {
+		deleted, err := g.kv.Deleted(e.ID, e.PubKey)
+		if err != nil {
+			return nil, err
+		}
+		if !deleted && !inBatch[deletion{e.ID, e.PubKey}] {
+			out = append(out, e)
+		}
+	}
+	return out, nil
 }
 
 func verifyAll(evs []*Event) []*Event {
