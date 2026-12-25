@@ -15,7 +15,7 @@ Nostrリレー ─→ nomi(取り込み) ─┬→ 元データ zstd圧縮JSONL 
 
 ## Umbrelで使う
 
-> まだ使えない。このリポジトリはGitのSHA-256形式で、umbrelOS(2.1.1で確認)はこの形式のストアを読み込めない。実機での動作も確かめていない。
+> Umbrelの実機ではまだ確かめていない。
 
 このリポジトリは、Umbrelのコミュニティアプリストアを兼ねる。App Storeの「Community App Stores」に `https://github.com/ocknamo/nomi` を追加し、nomiを入れる。
 
