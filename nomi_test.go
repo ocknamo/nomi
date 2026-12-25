@@ -2,7 +2,9 @@ package main
 
 import (
 	"context"
+	"crypto/sha256"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -10,6 +12,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -70,8 +73,9 @@ func TestContainsAll(t *testing.T) {
 // fakeQuickwit は投入された文書を覚え、failの回数だけ503を返す。
 type fakeQuickwit struct {
 	sync.Mutex
-	docs []doc
-	fail int
+	docs    []doc
+	fail    int
+	noIndex bool // 索引がまだない
 }
 
 func (f *fakeQuickwit) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -83,6 +87,14 @@ func (f *fakeQuickwit) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if !strings.HasSuffix(r.URL.Path, "/ingest") {
+		switch {
+		case r.Method == "GET" && f.noIndex:
+			w.WriteHeader(404)
+		case r.Method == "POST":
+			f.noIndex = false
+		case r.Method == "DELETE":
+			f.noIndex, f.docs = true, nil
+		}
 		fmt.Fprint(w, `{}`)
 		return
 	}
@@ -168,7 +180,8 @@ func TestIngest(t *testing.T) {
 	b, _ := os.ReadFile(files[0])
 	os.WriteFile(filepath.Join(dir, "raw", "0.jsonl.zst"), append(append([]byte{}, b...), b[:len(b)-5]...), 0o644)
 	var lines []string
-	if err := ReadRaw(dir, func(l []byte) error { lines = append(lines, string(l)); return nil }); err != nil {
+	rawFiles, _ := RawFiles(dir)
+	if err := ReadRaw(rawFiles, func(l []byte) error { lines = append(lines, string(l)); return nil }); err != nil {
 		t.Fatal(err)
 	}
 	if want := []string{string(good.Raw), string(del.Raw), string(good.Raw), string(good.Raw), string(del.Raw)}; !reflect.DeepEqual(lines, want) {
@@ -187,50 +200,156 @@ func TestIngest(t *testing.T) {
 	}
 }
 
-func TestReindex(t *testing.T) {
+// バックアップから戻すと、元データだけがあり、索引とKVはない。
+func TestRestore(t *testing.T) {
 	ctx, dir := context.Background(), t.TempDir()
-	qw := &fakeQuickwit{}
+	qw := &fakeQuickwit{noIndex: true}
 	srv := httptest.NewServer(qw)
 	defer srv.Close()
 	idx, _ := NewIndex(srv.URL, Bigram)
-	raw, _ := NewRawWriter(dir)
-	keep, gone := signed(t, keyA, 1, "残る"), signed(t, keyA, 1, "消した")
-	del := signed(t, keyA, 5, "", nostr.Tag{"e", gone.ID})
-	byOther := signed(t, keyB, 5, "", nostr.Tag{"e", keep.ID})
-	// 停止の前後で同じバッチが二重に書かれた場合。
-	for range 2 {
-		if err := raw.Append([]*Event{keep, gone, del, byOther}); err != nil {
+	// startはコマンドと同じ経路で起動し、必要なら直してからevsを取り込む。
+	start := func(evs ...*Event) {
+		t.Helper()
+		err := ingest(ctx, dir, idx, func(ctx context.Context, g *Ingestor, repair func(context.Context) error) error {
+			if err := repair(ctx); err != nil {
+				return err
+			}
+			for _, e := range evs {
+				g.in <- item{raw: e.Raw}
+			}
+			return nil
+		})
+		if err != nil {
 			t.Fatal(err)
 		}
 	}
-	raw.Close()
-	// Pebbleが空でも、元データだけから索引と記録を復元できる。
-	if err := reindex(ctx, dir, idx, true); err != nil {
+	indexed := func() (out []string) {
+		for _, d := range qw.docs {
+			out = append(out, d.ID)
+		}
+		slices.Sort(out)
+		return out
+	}
+	want := func(name string, evs ...*Event) {
+		t.Helper()
+		var ids []string
+		for _, e := range evs {
+			ids = append(ids, e.ID)
+		}
+		slices.Sort(ids)
+		if got := indexed(); !slices.Equal(got, ids) {
+			t.Errorf("%s: indexed %d docs, want %d", name, len(got), len(ids))
+		}
+	}
+	withKV := func(fn func(kv *KV)) {
+		t.Helper()
+		kv, err := OpenKV(dir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer kv.Close()
+		fn(kv)
+	}
+
+	keep, gone, fresh := signed(t, keyA, 1, "残る"), signed(t, keyA, 1, "消した"), signed(t, keyA, 1, "復元後に届いた")
+	del := signed(t, keyA, 5, "", nostr.Tag{"e", gone.ID})
+	byOther := signed(t, keyB, 5, "", nostr.Tag{"e", keep.ID})
+	start(keep, gone)
+	start(del, byOther)
+	want("before", keep, gone) // 索引から消すのは1日1回の処理に任せる
+	// 停止の前後で同じバッチが二重に書かれた場合。
+	raw, _ := NewRawWriter(dir)
+	if err := raw.Append([]*Event{keep, gone}); err != nil {
 		t.Fatal(err)
 	}
-	if len(qw.docs) != 1 || qw.docs[0].ID != keep.ID {
-		t.Errorf("indexed docs = %+v", qw.docs)
+	raw.Close()
+	if err := writeProgress(dir, []progress{{"wss://a", 10, 20}}); err != nil {
+		t.Fatal(err)
 	}
-	kv, err := OpenKV(dir)
+
+	if err := os.RemoveAll(filepath.Join(dir, "kv")); err != nil {
+		t.Fatal(err)
+	}
+	qw.noIndex, qw.docs = true, nil
+	start(keep, fresh)
+	want("restored", keep, fresh)
+	withKV(func(kv *KV) {
+		for _, e := range []*Event{keep, gone, del, byOther, fresh} {
+			if ok, _ := kv.Seen(e.ID); !ok {
+				t.Errorf("kind %d %q not restored as seen", e.Kind, e.Content)
+			}
+		}
+		if ok, _ := kv.Deleted(gone.ID, gone.PubKey); !ok {
+			t.Error("deletion not restored")
+		}
+		if rs, _ := kv.Ranges(); !reflect.DeepEqual(rs, []coverage{{"wss://a", 10, 20}}) {
+			t.Errorf("progress = %+v", rs)
+		}
+	})
+
+	// 何も失っていなければ、作り直さない。
+	qw.docs = qw.docs[:1]
+	start()
+	if len(qw.docs) != 1 {
+		t.Errorf("rebuilt without need: %d docs", len(qw.docs))
+	}
+	// 索引だけを失った場合と、作り直しの途中で止まった場合。
+	qw.noIndex, qw.docs = true, nil
+	start()
+	want("index lost", keep, fresh)
+	withKV(func(kv *KV) {
+		if err := kv.SetRebuild(false); err != nil {
+			t.Fatal(err)
+		}
+	})
+	qw.docs = nil
+	start()
+	want("interrupted", keep, fresh)
+	// KVの復元中、索引を消した直後に止まった場合。KVの復元も最後までやり直す。
+	if err := os.RemoveAll(filepath.Join(dir, "kv")); err != nil {
+		t.Fatal(err)
+	}
+	withKV(func(kv *KV) {
+		if err := errors.Join(kv.SetRebuild(true), kv.Commit([]*Event{del}, nil)); err != nil {
+			t.Fatal(err)
+		}
+	})
+	qw.noIndex, qw.docs = true, nil
+	start()
+	want("interrupted while restoring", keep, fresh)
+	withKV(func(kv *KV) {
+		if ok, _ := kv.Seen(keep.ID); !ok {
+			t.Error("seen IDs not restored after an interruption")
+		}
+	})
+}
+
+func TestFindRepeated(t *testing.T) {
+	dir := t.TempDir()
+	raw, _ := NewRawWriter(dir)
+	var evs []*Event
+	for i := range 20000 {
+		id := fmt.Sprintf("%x", sha256.Sum256([]byte{byte(i), byte(i >> 8)}))
+		evs = append(evs, &Event{Raw: []byte(`{"content":"\"id\":\"x\"","id":"` + id + `","kind":1}`)})
+	}
+	if err := raw.Append(append(evs, evs[7], evs[19999])); err != nil {
+		t.Fatal(err)
+	}
+	raw.Close()
+	r := NewRebuild(dir, nil, nil)
+	r.files, _ = RawFiles(dir)
+	got, err := r.findRepeated(context.Background())
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, e := range []*Event{keep, gone, del, byOther} {
-		if ok, _ := kv.Seen(e.ID); !ok {
-			t.Errorf("kind %d %q not restored as seen", e.Kind, e.Content)
+	for _, i := range []int{7, 19999} {
+		id, _ := quickID(evs[i].Raw)
+		if _, ok := got[IDKey(id)]; !ok {
+			t.Errorf("event %d not reported", i)
 		}
 	}
-	if ok, _ := kv.Deleted(gone.ID, gone.PubKey); !ok {
-		t.Error("deletion not restored")
-	}
-	kv.Close()
-	// 復元した記録を使った2回目も同じ結果になる。
-	qw.docs = nil
-	if err := reindex(ctx, dir, idx, false); err != nil {
-		t.Fatal(err)
-	}
-	if len(qw.docs) != 1 || qw.docs[0].ID != keep.ID {
-		t.Errorf("second run indexed docs = %+v", qw.docs)
+	if len(got) > 10 { // 誤検出はわずかなら構わない
+		t.Errorf("%d candidates, want about 2", len(got))
 	}
 }
 
@@ -346,7 +465,7 @@ func TestWeb(t *testing.T) {
 	calls := 0
 	srv := httptest.NewServer(NewWeb(NewAdapter(&fakeSearch{}, fakeDel{}), func(context.Context) (webStats, error) {
 		calls++
-		return webStats{Notes: 7, Relays: []webRange{{"wss://a", 1, 2}}}, nil
+		return webStats{Notes: 7, Rebuilding: -1, Relays: []progress{{"wss://a", 1, 2}}}, nil
 	}))
 	defer srv.Close()
 	get := func(path, accept string) (int, http.Header, string) {
@@ -370,7 +489,7 @@ func TestWeb(t *testing.T) {
 		t.Errorf("/none: %d", code)
 	}
 	for range 2 {
-		if _, _, b := get("/stats", "*/*"); strings.TrimSpace(b) != `{"notes":7,"relays":[{"url":"wss://a","from":1,"to":2}]}` {
+		if _, _, b := get("/stats", "*/*"); strings.TrimSpace(b) != `{"notes":7,"rebuilding":-1,"free_bytes":0,"now":0,"relays":[{"url":"wss://a","from":1,"to":2}]}` {
 			t.Errorf("/stats: %s", b)
 		}
 	}

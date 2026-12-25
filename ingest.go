@@ -33,6 +33,7 @@ type Ingestor struct {
 	raw *RawWriter
 	idx *Index
 	in  chan item
+	dir string // 空き容量を見る場所
 
 	// Notesは保存したkind 1、Storedはkind 5を含む保存件数。
 	Received, Invalid, Stored, Notes atomic.Int64

@@ -79,21 +79,20 @@ func isStatus(err error, status int) bool {
 }
 
 // Ensure はQuickwitの起動を待ち、インデックスがなければ作る。
-func (x *Index) Ensure(ctx context.Context) error {
-	var err error
+func (x *Index) Ensure(ctx context.Context) (created bool, err error) {
 	for i := 0; i < 60; i++ {
 		_, err = x.do(ctx, "GET", "/indexes/"+x.ID(), "", nil)
 		if err == nil {
-			return nil
+			return false, nil
 		}
 		if isStatus(err, 404) {
-			return x.create(ctx)
+			return true, x.create(ctx)
 		}
 		if serr := sleep(ctx, time.Second); serr != nil {
-			return serr
+			return false, serr
 		}
 	}
-	return err
+	return false, err
 }
 
 func (x *Index) create(ctx context.Context) error {
@@ -111,7 +110,7 @@ func (x *Index) create(ctx context.Context) error {
 
 // Recreate はインデックスを消して空の状態で作り直す。
 func (x *Index) Recreate(ctx context.Context) error {
-	if err := x.Ensure(ctx); err != nil {
+	if _, err := x.Ensure(ctx); err != nil {
 		return err
 	}
 	if _, err := x.do(ctx, "DELETE", "/indexes/"+x.ID(), "", nil); err != nil {

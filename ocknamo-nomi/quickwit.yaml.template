@@ -1,4 +1,5 @@
 # Umbrel Home(4コア、16GB)で、Quickwitのコンテナ上限を8GBとする場合の設定。
+# umbrelOSがこれをquickwit.yamlとして書き出す。data/に置くと、アプリを更新しても反映されない。
 version: 0.8
 cluster_id: nomi
 node_id: nomi-1

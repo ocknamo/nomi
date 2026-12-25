@@ -19,6 +19,10 @@ const (
 	overlapSec = 600
 )
 
+// 空きがこれを下回ったら遡るのをやめる。索引をまとめ直す余地と、同じSSDを使う
+// ほかのアプリの分を残す。新着の購読は量が少ないため続ける。
+var minFreeBytes uint64 = 20 << 30
+
 type relayConn struct {
 	url string
 	ws  *websocket.Conn
@@ -279,6 +283,10 @@ func Backfill(ctx context.Context, g *Ingestor, url string, count int64) error {
 		err := pageBack(ctx, url, 0, []*cursor{notes, deletions}, g.in, func(oldest int64) bool {
 			lo, retry = oldest, 0
 			if push(ctx, g.in, item{cp: &checkpoint{'l', url, lo}}) != nil {
+				return false
+			}
+			if free, err := freeBytes(g.dir); err == nil && free < minFreeBytes {
+				log.Printf("%s: ディスクの空きが%dGBを切ったため、遡るのを止める", url, minFreeBytes>>30)
 				return false
 			}
 			return g.Notes.Load() < count

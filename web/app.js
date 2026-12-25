@@ -263,6 +263,14 @@ async function run() {
   $("more").hidden = events.length < limit || limit === LIMIT;
 }
 
+const count = (n) => n.toLocaleString("ja-JP") + "件";
+
+// 取得済みの端は30秒ごとに進むため、10分以上古ければ、そのリレーから取れていない。
+function lag(sec) {
+  if (sec < 600) return "";
+  return sec < 7200 ? Math.round(sec / 60) + "分" : sec < 172800 ? Math.round(sec / 3600) + "時間" : Math.round(sec / 86400) + "日";
+}
+
 async function loadStats() {
   say("");
   try {
@@ -270,13 +278,18 @@ async function loadStats() {
     if (!r.ok) throw new Error(r.status);
     const s = await r.json();
     if (read().q) return;
-    say(s.notes ? s.notes.toLocaleString("ja-JP") + "件の投稿を検索できます" : "まだ検索できる投稿がありません。取り込みが進むと増えていきます。");
+    if (s.rebuilding >= 0) say("保存した投稿から索引を作り直しています(" + count(s.rebuilding) + "まで完了)。終わるまで、見つからない投稿があります。", true);
+    else say(s.notes ? count(s.notes) + "の投稿を検索できます" : "まだ検索できる投稿がありません。取り込みが進むと増えていきます。");
     $("range").hidden = !s.relays.length;
-    $("relays").replaceChildren(...s.relays.map((x) => el("li", {},
-      el("span", { textContent: x.url.replace(/^wss?:\/\//, "") }),
-      el("span", { textContent: day.format(x.from * 1000) + " 〜 " + day.format(x.to * 1000) }))));
+    $("relays").replaceChildren(...s.relays.map((x) => {
+      const late = lag(s.now - x.to);
+      return el("li", {},
+        el("span", { textContent: x.url.replace(/^wss?:\/\//, "") }),
+        el("span", { textContent: day.format(x.from * 1000) + " 〜 " + day.format(x.to * 1000) + (late ? "(" + late + "前から止まっています)" : "") }));
+    }));
+    $("free").textContent = "ディスクの空き " + Math.floor(s.free_bytes / 1e9).toLocaleString("ja-JP") + " GB";
   } catch {
-    if (!read().q) say("収録件数を取得できません。Quickwitが起動しているか確認してください。", true);
+    if (!read().q) say("状態を取得できません。起動した直後なら、少し待ってから開き直してください。", true);
   }
 }
 

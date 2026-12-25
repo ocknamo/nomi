@@ -79,7 +79,10 @@ func run(ctx context.Context, cmd string, args []string, data string, idx *Index
 		if len(relays()) == 0 {
 			return errors.New("NOMI_RELAYSを設定してください")
 		}
-		return ingest(ctx, data, idx, func(ctx context.Context, g *Ingestor) error {
+		return ingest(ctx, data, idx, func(ctx context.Context, g *Ingestor, repair func(context.Context) error) error {
+			if err := repair(ctx); err != nil {
+				return err
+			}
 			backfillAll(ctx, g, *count)
 			return nil
 		})
@@ -94,13 +97,21 @@ func run(ctx context.Context, cmd string, args []string, data string, idx *Index
 			defer f.Close()
 			r = f
 		}
-		return ingest(ctx, data, idx, func(ctx context.Context, g *Ingestor) error {
+		return ingest(ctx, data, idx, func(ctx context.Context, g *Ingestor, repair func(context.Context) error) error {
+			if err := repair(ctx); err != nil {
+				return err
+			}
 			return eachLine(r, func(line []byte) error { return push(ctx, g.in, item{raw: line}) })
 		})
 	case "reindex":
 		withKV := fs.Bool("kv", false, "Pebbleを失ったときに、既読IDと削除の記録も復元する")
 		_ = fs.Parse(args)
-		return reindex(ctx, data, idx, *withKV)
+		kv, err := OpenKV(data)
+		if err != nil {
+			return err
+		}
+		defer kv.Close()
+		return NewRebuild(data, idx, kv).Run(ctx, *withKV)
 	case "status":
 		_ = fs.Parse(args)
 		return status(ctx, data, idx)
@@ -166,8 +177,10 @@ func status(ctx context.Context, data string, idx *Index) error {
 }
 
 // ingest は取り込み用の資源を開き、sourceがg.inへ流したイベントをすべて保存する。
-func ingest(ctx context.Context, data string, idx *Index, source func(context.Context, *Ingestor) error) error {
-	if err := idx.Ensure(ctx); err != nil {
+// sourceは、新しいイベントを流す前にrepairを呼び、失われた索引やKVを元データから戻す。
+func ingest(ctx context.Context, data string, idx *Index, source func(ctx context.Context, g *Ingestor, repair func(context.Context) error) error) error {
+	created, err := idx.Ensure(ctx)
+	if err != nil {
 		return err
 	}
 	raw, err := NewRawWriter(data)
@@ -181,14 +194,19 @@ func ingest(ctx context.Context, data string, idx *Index, source func(context.Co
 	}
 	defer kv.Close()
 
+	rebuild := NewRebuild(data, idx, kv)
+	if err := rebuild.Check(created); err != nil {
+		return err
+	}
 	// 停止の合図ではsourceだけを止め、流し終えた分は最後まで保存する。
 	g := NewIngestor(kv, raw, idx)
+	g.dir = data
 	srcCtx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	go g.logProgress(srcCtx, 10*time.Second)
 	srcErr := make(chan error, 1)
 	go func() {
-		srcErr <- source(srcCtx, g)
+		srcErr <- source(srcCtx, g, rebuild.IfNeeded)
 		close(g.in)
 	}()
 	runErr := g.Run(context.WithoutCancel(ctx))
@@ -205,14 +223,10 @@ func serve(ctx context.Context, data string, idx *Index) error {
 	if err != nil {
 		return fmt.Errorf("NOMI_BACKFILL: %w", err)
 	}
-	return ingest(ctx, data, idx, func(ctx context.Context, g *Ingestor) error {
-		st, err := idx.Stats(ctx)
-		if err != nil {
-			return err
-		}
+	return ingest(ctx, data, idx, func(ctx context.Context, g *Ingestor, repair func(context.Context) error) error {
 		srv := &http.Server{
 			Addr:              env("NOMI_LISTEN", "127.0.0.1:7777"),
-			Handler:           NewWeb(NewAdapter(idx, g.kv), statsOf(idx, g.kv)),
+			Handler:           NewWeb(NewAdapter(idx, g.kv), statsOf(data, idx, g.kv)),
 			ReadHeaderTimeout: 10 * time.Second,
 		}
 		ctx, cancel := context.WithCancel(ctx)
@@ -223,7 +237,18 @@ func serve(ctx context.Context, data string, idx *Index) error {
 			errc <- srv.ListenAndServe()
 			cancel()
 		}()
+		// 作り直しは長くかかるため、その間も画面と検索は使えるようにしておく。
+		if err := repair(ctx); err != nil {
+			_ = srv.Close()
+			return err
+		}
+		st, err := idx.Stats(ctx)
+		if err != nil {
+			_ = srv.Close()
+			return err
+		}
 		var wg sync.WaitGroup
+		wg.Go(func() { keepProgress(ctx, data, g.kv, progressEvery) })
 		for _, url := range relays() {
 			wg.Go(func() { Follow(ctx, g.kv, url, g.in) })
 		}
@@ -241,69 +266,4 @@ func serve(ctx context.Context, data string, idx *Index) error {
 		}
 		return nil
 	})
-}
-
-func reindex(ctx context.Context, data string, idx *Index, restoreKV bool) error {
-	start := time.Now()
-	kv, err := OpenKV(data)
-	if err != nil {
-		return err
-	}
-	defer kv.Close()
-	if restoreKV {
-		if err := restoreDeletions(data, kv); err != nil {
-			return err
-		}
-	}
-	if err := idx.Recreate(ctx); err != nil {
-		return err
-	}
-	// 停止のタイミングによっては元データにも重複が入るため、ここで除く。
-	seen := map[uint64]struct{}{}
-	var batch []*Event
-	flush := func() error {
-		var alive []*Event
-		for _, e := range batch {
-			deleted, err := kv.Deleted(e.ID, e.PubKey)
-			if err != nil {
-				return err
-			}
-			if !deleted {
-				alive = append(alive, e)
-			}
-		}
-		if err := idx.Ingest(ctx, alive); err != nil {
-			return err
-		}
-		if restoreKV {
-			if err := kv.Commit(batch, nil); err != nil {
-				return err
-			}
-		}
-		batch = batch[:0]
-		return nil
-	}
-	err = ReadRaw(data, func(line []byte) error {
-		e, err := ParseEvent(line)
-		if err != nil {
-			return err
-		}
-		if _, ok := seen[IDKey(e.ID)]; ok || e.Kind != 1 {
-			return nil
-		}
-		seen[IDKey(e.ID)] = struct{}{}
-		if batch = append(batch, e); len(batch) >= batchEvents {
-			return flush()
-		}
-		return nil
-	})
-	if err == nil {
-		err = flush()
-	}
-	if err != nil {
-		return err
-	}
-	d := time.Since(start)
-	log.Printf("reindexed %d notes into %s in %v (%.0f/s)", len(seen), idx.ID(), d.Round(time.Second), float64(len(seen))/d.Seconds())
-	return nil
 }

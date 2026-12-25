@@ -264,7 +264,11 @@ func findTruth(data string, kv *KV, qs []*evalQuery) (int, error) {
 		})
 	}
 	var chunk [][]byte
-	err := ReadRaw(data, func(line []byte) error {
+	files, err := RawFiles(data)
+	if err != nil {
+		return 0, err
+	}
+	err = ReadRaw(files, func(line []byte) error {
 		if chunk = append(chunk, line); len(chunk) == 1000 {
 			chunks <- chunk
 			chunk = nil

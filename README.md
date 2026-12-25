@@ -6,17 +6,34 @@ Umbrel Home 1台で動かす、Nostrのkind 1(通常投稿)専用の全文検索
 Nostrリレー ─→ nomi(取り込み) ─┬→ 元データ zstd圧縮JSONL ─(reindex)─┐
                                 ├→ Quickwit(BM25) ←─────────────────┘
                                 └→ Pebble 既読ID、削除、チェックポイント
-Nostrクライアント ←NIP-50→ nomi(Adapter) ←── Quickwit、Pebble
+ブラウザ、Nostrクライアント ←NIP-50→ nomi(Adapter) ←── Quickwit、Pebble
 ```
 
 元データは、受け取った投稿をそのままの形で保存したファイル。索引はここから作り直せる。
 
 取り込みとAdapterは1つのプロセスで動く。Pebbleは同時に1プロセスからしか開けないため。
 
-## 動かす
+## Umbrelで使う
+
+> まだ使えない。イメージ `ghcr.io/ocknamo/nomi` を公開しておらず、実機でも確かめていない。
+
+このリポジトリは、Umbrelのコミュニティアプリストアを兼ねる。App Storeの「Community App Stores」に `https://github.com/ocknamo/nomi` を追加し、nomiを入れる。
+
+- アプリを開くと検索画面が出る。Nostrクライアントには、検索リレーとして `ws://umbrel.local:7777` を登録する。
+- NostrクライアントはumbrelOSにログインできないため、認証をかけていない。**同じLANにいる人は誰でも検索できる。** 書き込みは受け付けない。
+- LANの外から使うときは、TailscaleやCloudflare Tunnelなどを前に置く。Cloudflare Tunnelのように誰でも届く形で公開するなら、認証も付ける。
+
+バックアップは、umbrelOSの「設定 > Backups」で外付けHDDを選ぶ。対象は受け取った投稿(元データ)だけで、索引とPebbleは除いてある。戻したあとの起動時に、元データから自動で作り直す。その間も画面は開けるが、見つからない投稿がある。
+
+## Dockerで動かす
 
 ```sh
 docker compose up -d --build
+```
+
+`http://<ホスト>:7777` で検索画面が開く。コマンドからも検索できる。
+
+```sh
 nak req -k 1 --search ビットコイン ws://localhost:7777 </dev/null
 ```
 
@@ -26,12 +43,10 @@ nak req -k 1 --search ビットコイン ws://localhost:7777 </dev/null
 | --- | --- | --- |
 | `NOMI_RELAYS` | `wss://yabu.me,wss://x.kojira.io` | 取得元のリレー |
 | `NOMI_BACKFILL` | `0` | 索引がこの件数になるまで、検索を提供しながら過去へ遡って取り込む |
-| `NOMI_BIND` | `127.0.0.1` | 公開するアドレス。LANに出すなら `0.0.0.0` |
+| `NOMI_BIND` | `0.0.0.0` | 公開するアドレス。本体からだけ使うなら `127.0.0.1` |
 | `NOMI_TOKENIZER` | `bigram` | `unicode_segmenter` も選べる。変えたら `reindex` する |
 
-7777番はTLSなしで待ち受ける。インターネットに出す場合は、TLSを終端するリバースプロキシを前に置く。
-
-過去分は `NOMI_BACKFILL=10000000` のように指定すれば、検索を止めずに取り込める。取得元の候補は [eval/sources.md](eval/sources.md) にまとめた。
+過去分は `NOMI_BACKFILL=10000000` のように指定すれば、検索を止めずに取り込める。ディスクの空きが20GBを切ると、遡るのをやめる(新着は取り込み続ける)。取得元の候補は [eval/sources.md](eval/sources.md) にまとめた。
 
 検索の速度は `docker compose exec nomi /nomi bench` で測れる(`serve` 中でよい)。
 
@@ -83,8 +98,8 @@ docker compose start nomi
 ## まだないもの
 
 - NIP-77による穴埋め(今は `REQ` で遡って埋める)
-- 監視、バックアップ、Umbrelアプリとしての梱包
-- 2億件に向けた対応。`reindex` は全IDをメモリに持つため、2,000万件前後で上限1GBを超える見込み
+- 異常の通知。取り込みの遅れとディスクの空きは、検索画面の「取り込みの状態」で見られる
+- 目標の2億件での確認。測ったのは1,000万件まで
 
 ## 開発
 
@@ -93,3 +108,5 @@ go test ./...
 quickwit run &   # 別途 0.9.3 を起動しておく
 NOMI_RELAYS=wss://yabu.me go run . serve
 ```
+
+`v0.1.0` のようなタグをpushすると、GitHub Actionsがテストしてからイメージを公開する([image.yml](.github/workflows/image.yml))。版を上げるときは、`ocknamo-nomi/` の2つのファイルの版も揃える。

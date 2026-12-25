@@ -11,6 +11,7 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
+	"syscall"
 	"time"
 
 	"github.com/cockroachdb/pebble"
@@ -18,8 +19,8 @@ import (
 	"github.com/klauspost/compress/zstd"
 )
 
-// フィルタは1キーあたり10ビットなので、1億キー分にあたる。
-const kvCacheBytes = 128 << 20
+// フィルタは1キーあたり10ビットなので、2億キー分にあたる。
+const kvCacheBytes = 256 << 20
 
 // KV は既読ID、削除の記録、リレーごとのチェックポイントを持つ。
 //
@@ -27,6 +28,7 @@ const kvCacheBytes = 128 << 20
 //	d<id><pubkey>  kind 5による削除(対象IDと削除者の組)
 //	q<id><pubkey>  索引に入った後で削除され、Quickwitから消すのを待つもの。値は受け取った時刻
 //	h<url>, l<url> リレーごとに取得済みの期間の新しい端と古い端
+//	r              作り直しの途中である印。値が1なら、このKVの復元も必要
 type KV struct{ db *pebble.DB }
 
 func OpenKV(dir string) (*KV, error) {
@@ -72,6 +74,27 @@ func (k *KV) Checkpoint(edge byte, relay string) (int64, bool, error) {
 	defer c.Close()
 	return int64(binary.BigEndian.Uint64(v)), true, nil
 }
+
+// Empty は既読IDが1件もないかを返す。
+func (k *KV) Empty() (bool, error) {
+	it, err := k.db.NewIter(&pebble.IterOptions{LowerBound: []byte{'s'}, UpperBound: []byte{'s' + 1}})
+	if err != nil {
+		return false, err
+	}
+	defer it.Close()
+	return !it.First(), it.Error()
+}
+
+// SetRebuild は作り直しを始める印を付ける。途中で止まっても、次の起動でやり直せる。
+func (k *KV) SetRebuild(restoreKV bool) error {
+	at := int64(0)
+	if restoreKV {
+		at = 1
+	}
+	return k.db.Set([]byte{'r'}, timeValue(at), pebble.Sync)
+}
+
+func (k *KV) ClearRebuild() error { return k.db.Delete([]byte{'r'}, pebble.Sync) }
 
 type coverage struct {
 	relay    string
@@ -171,6 +194,15 @@ func (quietLogger) Fatalf(f string, a ...any) { panic(fmt.Sprintf("pebble: "+f, 
 
 const rawSegmentBytes = 256 << 20
 
+// freeBytes はdirのあるディスクの空き容量を返す。
+func freeBytes(dir string) (uint64, error) {
+	var st syscall.Statfs_t
+	if err := syscall.Statfs(dir, &st); err != nil {
+		return 0, err
+	}
+	return st.Bavail * uint64(st.Bsize), nil
+}
+
 // RawWriter は元データとなるzstd圧縮JSONLへの追記。バッチごとに独立したフレームを書くため、
 // 書き込み途中で停止しても、失われるのは最後のフレームだけで済む。
 type RawWriter struct {
@@ -227,13 +259,15 @@ func (w *RawWriter) Close() error {
 	return err
 }
 
-// ReadRaw は元データの全行を古いファイルから順に渡す。
-func ReadRaw(dataDir string, fn func(line []byte) error) error {
+// RawFiles は元データのファイルを古い順に返す。
+func RawFiles(dataDir string) ([]string, error) {
 	files, err := filepath.Glob(filepath.Join(dataDir, "raw", "*.jsonl.zst"))
-	if err != nil {
-		return err
-	}
 	sort.Strings(files)
+	return files, err
+}
+
+// ReadRaw は元データの全行を古いファイルから順に渡す。
+func ReadRaw(files []string, fn func(line []byte) error) error {
 	for _, name := range files {
 		if err := readRawFile(name, fn); err != nil {
 			return fmt.Errorf("%s: %w", name, err)

@@ -1,0 +1,41 @@
+version: "3.7"
+
+services:
+  app_proxy:
+    environment:
+      APP_HOST: ocknamo-nomi_server_1
+      APP_PORT: 7777
+      # NostrクライアントはumbrelOSにログインできないため、LAN内には認証なしで公開する。
+      PROXY_AUTH_ADD: "false"
+
+  server:
+    image: ghcr.io/ocknamo/nomi:0.1.0
+    user: "1000:1000"
+    restart: on-failure
+    # 受け取り済みの投稿を保存し終えてから止まるようにする。
+    stop_grace_period: 1m
+    depends_on: [quickwit]
+    environment:
+      NOMI_DATA: /data
+      NOMI_QUICKWIT: http://ocknamo-nomi_quickwit_1:7280
+      NOMI_LISTEN: 0.0.0.0:7777
+      NOMI_RELAYS: wss://yabu.me,wss://relay.ditto.pub,wss://nostr.data.haus
+      # 目標は2億件。実機で速度と容量を確かめながら、1,000万、5,000万、1億と上げていく。
+      NOMI_BACKFILL: "10000000"
+      GOMEMLIMIT: 850MiB
+    volumes:
+      - ${APP_DATA_DIR}/data/nomi:/data
+    mem_limit: 1g
+
+  quickwit:
+    image: quickwit/quickwit:0.9.3
+    command: run
+    restart: on-failure
+    stop_grace_period: 1m
+    environment:
+      QW_CONFIG: /quickwit/config/nomi.yaml
+      QW_DISABLE_TELEMETRY: "1"
+    volumes:
+      - ${APP_DATA_DIR}/quickwit.yaml:/quickwit/config/nomi.yaml:ro
+      - ${APP_DATA_DIR}/data/quickwit:/quickwit/qwdata
+    mem_limit: 8g

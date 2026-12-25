@@ -7,7 +7,7 @@ services:
       QW_CONFIG: /quickwit/config/nomi.yaml
       QW_DISABLE_TELEMETRY: "1"
     volumes:
-      - ./quickwit.yaml:/quickwit/config/nomi.yaml:ro
+      - ./ocknamo-nomi/quickwit.yaml.template:/quickwit/config/nomi.yaml:ro
       - ./data/quickwit:/quickwit/qwdata
     mem_limit: 8g
     # REST APIに認証がないため、ポートは公開せず内部ネットワークだけに置く。
@@ -31,8 +31,8 @@ services:
     mem_limit: 1g
     networks: [internal, public]
     ports:
-      # 既定は本体からの接続だけを許可する。LANに公開するときは .env で NOMI_BIND=0.0.0.0 とする。
-      - "${NOMI_BIND:-127.0.0.1}:7777:7777"
+      # LAN内に公開する。本体からの接続だけにするときは .env で NOMI_BIND=127.0.0.1 とする。
+      - "${NOMI_BIND:-0.0.0.0}:7777:7777"
 
 networks:
   internal:

@@ -32,6 +32,7 @@ select { height: 44px; margin-left: 4px; padding: 0 8px; border: 1.5px solid var
 #status.err { color: var(--ink); font-weight: 700; font-size: 16px; }
 #help p { margin: 0 0 12px; }
 summary { cursor: pointer; padding-block: 8px; }
+#free { font-size: 14px; border-top: 1px solid var(--rule); padding-top: 8px; }
 #relays { margin: 0; padding: 0; list-style: none; font-size: 14px; }
 #relays li { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 0 16px; padding-block: 8px; border-top: 1px solid var(--rule); }
 main { padding-bottom: 64px; }

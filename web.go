@@ -20,14 +20,11 @@ var webFiles embed.FS
 const webCSP = "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; connect-src 'self'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'"
 
 type webStats struct {
-	Notes  int64      `json:"notes"`
-	Relays []webRange `json:"relays"`
-}
-
-type webRange struct {
-	URL  string `json:"url"`
-	From int64  `json:"from"`
-	To   int64  `json:"to"`
+	Notes      int64      `json:"notes"`
+	Rebuilding int64      `json:"rebuilding"` // 作り直しで済んだ件数。動いていなければ-1
+	FreeBytes  uint64     `json:"free_bytes"`
+	Now        int64      `json:"now"`
+	Relays     []progress `json:"relays"`
 }
 
 // NewWeb は検索画面を返す。WebSocketとNIP-11の要求はrelayに渡す。
@@ -81,18 +78,18 @@ func cacheStats(stats func(context.Context) (webStats, error), ttl time.Duration
 	}
 }
 
-// statsOf は索引の件数と、リレーごとの取得済みの期間をまとめる。
-func statsOf(idx *Index, kv *KV) func(context.Context) (webStats, error) {
+// statsOf は、画面に出す件数、空き容量、リレーごとの取得済みの期間をまとめる。
+func statsOf(data string, idx *Index, kv *KV) func(context.Context) (webStats, error) {
 	return func(ctx context.Context) (webStats, error) {
 		st, err := idx.Stats(ctx)
 		if err != nil {
 			return webStats{}, err
 		}
-		ranges, err := kv.Ranges()
-		out := webStats{Notes: st.Docs, Relays: []webRange{}}
-		for _, r := range ranges {
-			out.Relays = append(out.Relays, webRange{r.relay, r.from, r.to})
+		relays, err := progressOf(kv)
+		if err != nil {
+			return webStats{}, err
 		}
-		return out, err
+		free, err := freeBytes(data)
+		return webStats{st.Docs, rebuilt.Load(), free, time.Now().Unix(), relays}, err
 	}
 }

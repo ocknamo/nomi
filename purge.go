@@ -1,7 +1,6 @@
 package main
 
 import (
-	"bytes"
 	"context"
 	"log"
 	"time"
@@ -54,31 +53,4 @@ func purgeDaily(ctx context.Context, kv *KV, idx *Index) {
 		}
 		_ = sleep(ctx, 10*time.Minute)
 	}
-}
-
-// restoreDeletions は、元データのkind 5から削除の記録(とkind 5自身の既読ID)を復元する。
-func restoreDeletions(data string, kv *KV) error {
-	var batch []*Event
-	flush := func() error {
-		err := kv.Commit(batch, nil)
-		batch = batch[:0]
-		return err
-	}
-	err := ReadRaw(data, func(line []byte) error {
-		if !bytes.Contains(line, []byte(`"kind":5`)) { // 大半を占めるkind 1の解釈を省く
-			return nil
-		}
-		e, err := ParseEvent(line)
-		if err != nil || e.Kind != 5 {
-			return err
-		}
-		if batch = append(batch, e); len(batch) >= batchEvents {
-			return flush()
-		}
-		return nil
-	})
-	if err != nil {
-		return err
-	}
-	return flush()
 }
