@@ -19,7 +19,7 @@ const (
 type evalQuery struct {
 	text  string
 	terms []string
-	truth map[string]int64 // 正解のID → created_at
+	truth map[uint64]int64 // 正解のIDKey → created_at
 }
 
 type evalScore struct {
@@ -37,7 +37,7 @@ func readQueries(file string) ([]*evalQuery, error) {
 	var qs []*evalQuery
 	for _, l := range strings.Split(string(b), "\n") {
 		if l = strings.TrimSpace(l); l != "" && !strings.HasPrefix(l, "#") {
-			qs = append(qs, &evalQuery{l, QueryTerms(l), map[string]int64{}})
+			qs = append(qs, &evalQuery{l, QueryTerms(l), map[uint64]int64{}})
 		}
 	}
 	if len(qs) == 0 {
@@ -201,7 +201,7 @@ func evalIndex(ctx context.Context, x *Index, qs []*evalQuery) ([]evalScore, []t
 			for _, h := range hits {
 				if h.CreatedAt >= since {
 					s.hits++
-					if _, ok := q.truth[h.ID]; ok {
+					if _, ok := q.truth[IDKey(h.ID)]; ok {
 						s.good++
 					}
 				}
@@ -254,9 +254,9 @@ func findTruth(data string, kv *KV, qs []*evalQuery) (int, error) {
 						}
 					}
 					mu.Lock()
-					seen[e.Key()] = struct{}{}
+					seen[IDKey(e.ID)] = struct{}{}
 					for _, q := range match {
-						q.truth[e.ID] = int64(e.CreatedAt)
+						q.truth[IDKey(e.ID)] = int64(e.CreatedAt)
 					}
 					mu.Unlock()
 				}

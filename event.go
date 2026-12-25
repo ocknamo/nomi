@@ -40,10 +40,10 @@ func ParseEvent(raw []byte) (*Event, error) {
 	return e, nil
 }
 
-// Key は全件のIDをメモリに持つときのための短い表現で、IDの先頭8バイト。
+// IDKey は全件のIDをメモリに持つときのための短い表現で、IDの先頭8バイト。
 // IDはハッシュ値なので、1,000万件でも衝突の確率は100万分の3ほどにとどまる。
-func (e *Event) Key() uint64 {
-	k, _ := strconv.ParseUint(e.ID[:16], 16, 64)
+func IDKey(id string) uint64 {
+	k, _ := strconv.ParseUint(id[:16], 16, 64)
 	return k
 }
 

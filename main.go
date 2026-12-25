@@ -288,10 +288,10 @@ func reindex(ctx context.Context, data string, idx *Index, restoreKV bool) error
 		if err != nil {
 			return err
 		}
-		if _, ok := seen[e.Key()]; ok || e.Kind != 1 {
+		if _, ok := seen[IDKey(e.ID)]; ok || e.Kind != 1 {
 			return nil
 		}
-		seen[e.Key()] = struct{}{}
+		seen[IDKey(e.ID)] = struct{}{}
 		if batch = append(batch, e); len(batch) >= batchEvents {
 			return flush()
 		}
