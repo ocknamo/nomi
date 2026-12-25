@@ -15,7 +15,7 @@ Nostrリレー ─→ nomi(取り込み) ─┬→ 元データ zstd圧縮JSONL 
 
 ## Umbrelで使う
 
-> Umbrelの実機ではまだ確かめていない。
+> まだ使えない。このリポジトリはGitのSHA-256形式で、umbrelOS(2.1.1で確認)はこの形式のストアを読み込めない。実機での動作も確かめていない。
 
 このリポジトリは、Umbrelのコミュニティアプリストアを兼ねる。App Storeの「Community App Stores」に `https://github.com/ocknamo/nomi` を追加し、nomiを入れる。
 
@@ -109,4 +109,4 @@ quickwit run &   # 別途 0.9.3 を起動しておく
 NOMI_RELAYS=wss://yabu.me go run . serve
 ```
 
-`v0.1.0` のようなタグをpushすると、GitHub Actionsがテストしてからイメージを公開する([image.yml](.github/workflows/image.yml))。版を上げるときは、`ocknamo-nomi/` の2つのファイルの版も揃える。
+pushのたびに、GitHub Actionsがテストとイメージの作成を行う。`v0.1.1` のようなタグなら、続けてイメージを公開する([image.yml](.github/workflows/image.yml))。版を上げるときは、`ocknamo-nomi/` の2つのファイルの版も揃える。

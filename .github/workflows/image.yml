@@ -1,7 +1,8 @@
-# v0.1.0 のようなタグを付けると、テストしてからイメージをGHCRに公開する。
+# pushのたびにテストとイメージの作成を行う。v0.1.0 のようなタグのときだけ、GHCRに公開する。
 name: image
 on:
   push:
+    branches: ["**"]
     tags: ["v*"]
 permissions:
   contents: read
@@ -10,21 +11,26 @@ jobs:
   image:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      # このリポジトリはSHA-256形式のため、v6.0.3より古い版では取り出せない。
+      - uses: actions/checkout@v7
       - uses: actions/setup-go@v5
         with:
           go-version-file: go.mod
       - run: go vet ./... && go test ./...
       - uses: docker/setup-buildx-action@v3
-      - uses: docker/login-action@v3
+      - if: github.ref_type == 'tag'
+        uses: docker/login-action@v3
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
-      - run: echo "TAG=${GITHUB_REF_NAME#v}" >> "$GITHUB_ENV"
+      - run: |
+          if [ "$GITHUB_REF_TYPE" = tag ]; then tag=${GITHUB_REF_NAME#v}; else tag=test; fi
+          echo "TAG=$tag" >> "$GITHUB_ENV"
       - uses: docker/build-push-action@v6
         with:
+          context: . # 既定ではBuildKitがリポジトリを取り直すため、取り出し済みのものを使わせる
           platforms: linux/amd64,linux/arm64
-          push: true
+          push: ${{ github.ref_type == 'tag' }}
           tags: ghcr.io/ocknamo/nomi:${{ env.TAG }}
           labels: org.opencontainers.image.source=https://github.com/ocknamo/nomi

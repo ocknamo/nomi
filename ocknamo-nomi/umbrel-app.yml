@@ -4,7 +4,7 @@ storage:
   dataRoot: data
 category: social
 name: nomi
-version: "0.1.0"
+version: "0.1.1"
 tagline: Nostrの投稿を手元で全文検索
 description: >-
   Nostrの通常投稿(kind 1)をリレーから集め、このUmbrelの中だけで全文検索できるようにします。
