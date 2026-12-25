@@ -34,7 +34,8 @@ type Ingestor struct {
 	idx *Index
 	in  chan item
 
-	Received, Invalid, Stored atomic.Int64
+	// Notesは保存したkind 1、Storedはkind 5を含む保存件数。
+	Received, Invalid, Stored, Notes atomic.Int64
 }
 
 func NewIngestor(kv *KV, raw *RawWriter, idx *Index) *Ingestor {
@@ -90,6 +91,9 @@ func (g *Ingestor) flush(ctx context.Context, batch []item) error {
 			g.Invalid.Add(1)
 			continue
 		}
+		if e.Kind == 5 && !e.MayDeleteNotes() {
+			continue
+		}
 		// 既読IDは検証済みのものしか入らないため、重い署名検証より先に照合してよい。
 		seen, err := g.kv.Seen(e.ID)
 		if err != nil {
@@ -118,6 +122,11 @@ func (g *Ingestor) flush(ctx context.Context, batch []item) error {
 		return err
 	}
 	g.Stored.Add(int64(len(evs)))
+	for _, e := range evs {
+		if e.Kind == 1 {
+			g.Notes.Add(1)
+		}
+	}
 	return nil
 }
 
@@ -185,9 +194,9 @@ func dedupe(evs []*Event) []*Event {
 func (g *Ingestor) logProgress(ctx context.Context, every time.Duration) {
 	var last int64
 	for sleep(ctx, every) == nil {
-		n := g.Stored.Load()
+		n := g.Notes.Load()
 		if n != last {
-			log.Printf("received=%d invalid=%d stored=%d (%.0f/s)", g.Received.Load(), g.Invalid.Load(), n, float64(n-last)/every.Seconds())
+			log.Printf("received=%d invalid=%d stored=%d notes=%d (%.0f/s)", g.Received.Load(), g.Invalid.Load(), g.Stored.Load(), n, float64(n-last)/every.Seconds())
 		}
 		last = n
 	}

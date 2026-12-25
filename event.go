@@ -71,6 +71,20 @@ func (e *Event) Expired(now time.Time) bool {
 	return false
 }
 
+// MayDeleteNotes は、kタグでkind 1以外の削除だと明示しているkind 5ならfalseを返す。
+func (e *Event) MayDeleteNotes() bool {
+	other := false
+	for _, t := range e.Tags {
+		if len(t) >= 2 && t[0] == "k" {
+			if t[1] == "1" {
+				return true
+			}
+			other = true
+		}
+	}
+	return !other
+}
+
 // DeletedIDs はkind 5が対象とするイベントID(eタグ)を返す。
 func (e *Event) DeletedIDs() []string {
 	var ids []string

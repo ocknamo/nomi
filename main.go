@@ -74,7 +74,7 @@ func run(ctx context.Context, cmd string, args []string, data string, idx *Index
 		_ = fs.Parse(args)
 		return serve(ctx, data, idx)
 	case "backfill":
-		count := fs.Int64("count", 1_000_000, "保存する件数")
+		count := fs.Int64("count", 1_000_000, "保存するkind 1の件数")
 		_ = fs.Parse(args)
 		if len(relays()) == 0 {
 			return errors.New("NOMI_RELAYSを設定してください")
@@ -191,7 +191,7 @@ func ingest(ctx context.Context, data string, idx *Index, source func(context.Co
 	if runErr != nil {
 		return runErr
 	}
-	log.Printf("done: received=%d invalid=%d stored=%d", g.Received.Load(), g.Invalid.Load(), g.Stored.Load())
+	log.Printf("done: received=%d invalid=%d stored=%d notes=%d", g.Received.Load(), g.Invalid.Load(), g.Stored.Load(), g.Notes.Load())
 	return <-srcErr
 }
 
