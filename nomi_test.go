@@ -381,7 +381,7 @@ func TestSearchFiltersAndRefills(t *testing.T) {
 		signed(t, keyA, 1, "猫 期限切れ", nostr.Tag{"expiration", "1700000000"}),
 		signed(t, keyA, 1, "犬"), // 索引の誤ヒット
 	}
-	for i := range 10 {
+	for i := range 20 {
 		hits = append(hits, signed(t, keyB, 1, fmt.Sprintf("猫 %d", i)))
 	}
 	hits = append(hits, signed(t, keyA, 1, "猫 最後"))
@@ -399,16 +399,16 @@ func TestSearchFiltersAndRefills(t *testing.T) {
 		return out
 	}
 	q := Query{Terms: []string{"猫"}}
-	want := []string{"他人が削除を試みた", "重複", "0", "1", "2", "3", "4", "最後"}
-	if got := contents(&filter{Query: q, limit: 8}); !reflect.DeepEqual(got, want) {
+	want := []string{"他人が削除を試みた", "重複", "0", "1", "2", "3", "4", "5", "6", "7", "8", "9", "最後"}
+	if got := contents(&filter{Query: q, limit: 13}); !reflect.DeepEqual(got, want) {
 		t.Errorf("got %q, want %q", got, want)
 	}
 	if got := contents(&filter{Query: q, limit: 3}); !reflect.DeepEqual(got, want[:3]) {
 		t.Errorf("limit 3: got %q", got)
 	}
 	q.Authors = []string{b.PubKey}
-	if got := contents(&filter{Query: q, limit: 100}); len(got) != 13 {
-		t.Errorf("authors: got %d, want 13 (no per-author cap)", len(got))
+	if got := contents(&filter{Query: q, limit: 100}); len(got) != 23 {
+		t.Errorf("authors: got %d, want 23 (no per-author cap)", len(got))
 	}
 }
 

@@ -19,7 +19,7 @@ import (
 const (
 	defaultLimit  = 20
 	maxLimit      = 100
-	maxPerAuthor  = 5   // 1回の検索で同じ投稿者を返す上限(authors指定時は適用しない)
+	maxPerAuthor  = 10  // 1回の検索で同じ投稿者を返す上限(authors指定時は適用しない)
 	maxSearchLen  = 256 // 検索語の長さの上限(バイト)
 	maxListLen    = 500 // ids、authorsの要素数の上限
 	maxFilters    = 5

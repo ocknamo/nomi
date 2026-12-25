@@ -15,7 +15,7 @@ Nostrリレー ─→ nomi(取り込み) ─┬→ 元データ zstd圧縮JSONL 
 
 ## Umbrelで使う
 
-> まだ使えない。イメージ `ghcr.io/ocknamo/nomi` を公開しておらず、実機でも確かめていない。
+> Umbrelの実機ではまだ確かめていない。
 
 このリポジトリは、Umbrelのコミュニティアプリストアを兼ねる。App Storeの「Community App Stores」に `https://github.com/ocknamo/nomi` を追加し、nomiを入れる。
 
@@ -69,7 +69,7 @@ docker compose start nomi
 - 本文からURLと `nostr:` 参照を除き、NFKCと小文字化で揃える。検索語にも同じ処理をかける。
 - 空白で区切った語はAND。日本語は部分一致、英数字の語は単語の先頭一致(`ai` は `said` に一致しない)。
 - 2文字以上は関連度順、1文字は新しい順で返す。
-- 削除済み(NIP-09)、期限切れ(NIP-40)、同じ本文の投稿を除く。同じ投稿者は1回の検索で5件まで(`authors` 指定時は無制限)。
+- 削除済み(NIP-09)、期限切れ(NIP-40)、同じ本文の投稿を除く。同じ投稿者は1回の検索で10件まで(`authors` で絞り込めば無制限)。
 - `search` のないREQ、タグとの併用、書き込みは断る。
 
 ## トークナイザの選定(Phase 1)
