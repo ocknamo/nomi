@@ -17,5 +17,10 @@ doc_mapping:
     - {name: raw_event, type: text, indexed: false, stored: true}
 indexing_settings:
   commit_timeout_secs: 30
+  # 既定のstable_logは、過去へ遡って取り込むと最大の索引を何度も書き直す。
+  # 1件あたりの書き直しを最大4回に抑え、SSDの消耗とディスクの一時使用を減らす。
+  merge_policy:
+    type: limit_merge
+    max_merge_ops: 4
   resources:
     heap_size: 1GB
