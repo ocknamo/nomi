@@ -3,6 +3,8 @@ services:
     image: quickwit/quickwit:0.9.3
     command: run
     restart: unless-stopped
+    # 取り込みがなくても、止まるまでに40秒ほどかかる。
+    stop_grace_period: 2m
     environment:
       QW_CONFIG: /quickwit/config/nomi.yaml
       QW_DISABLE_TELEMETRY: "1"
