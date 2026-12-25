@@ -82,6 +82,10 @@ func (f *fakeQuickwit) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(503)
 		return
 	}
+	if !strings.HasSuffix(r.URL.Path, "/ingest") {
+		fmt.Fprint(w, `{}`)
+		return
+	}
 	dec := json.NewDecoder(r.Body)
 	for {
 		var d doc
@@ -180,6 +184,53 @@ func TestIngest(t *testing.T) {
 	}
 	if q, _ := kv.Queued(time.Now().Unix()+1, 10); len(q) != 0 {
 		t.Errorf("queued = %v, want none", q)
+	}
+}
+
+func TestReindex(t *testing.T) {
+	ctx, dir := context.Background(), t.TempDir()
+	qw := &fakeQuickwit{}
+	srv := httptest.NewServer(qw)
+	defer srv.Close()
+	idx, _ := NewIndex(srv.URL, Bigram)
+	raw, _ := NewRawWriter(dir)
+	keep, gone := signed(t, keyA, 1, "残る"), signed(t, keyA, 1, "消した")
+	del := signed(t, keyA, 5, "", nostr.Tag{"e", gone.ID})
+	byOther := signed(t, keyB, 5, "", nostr.Tag{"e", keep.ID})
+	// 停止の前後で同じバッチが二重に書かれた場合。
+	for range 2 {
+		if err := raw.Append([]*Event{keep, gone, del, byOther}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	raw.Close()
+	// Pebbleが空でも、正本だけから索引と記録を復元できる。
+	if err := reindex(ctx, dir, idx, true); err != nil {
+		t.Fatal(err)
+	}
+	if len(qw.docs) != 1 || qw.docs[0].ID != keep.ID {
+		t.Errorf("indexed docs = %+v", qw.docs)
+	}
+	kv, err := OpenKV(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, e := range []*Event{keep, gone, del, byOther} {
+		if ok, _ := kv.Seen(e.ID); !ok {
+			t.Errorf("kind %d %q not restored as seen", e.Kind, e.Content)
+		}
+	}
+	if ok, _ := kv.Deleted(gone.ID, gone.PubKey); !ok {
+		t.Error("deletion not restored")
+	}
+	kv.Close()
+	// 復元した記録を使った2回目も同じ結果になる。
+	qw.docs = nil
+	if err := reindex(ctx, dir, idx, false); err != nil {
+		t.Fatal(err)
+	}
+	if len(qw.docs) != 1 || qw.docs[0].ID != keep.ID {
+		t.Errorf("second run indexed docs = %+v", qw.docs)
 	}
 }
 

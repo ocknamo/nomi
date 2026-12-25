@@ -24,6 +24,8 @@ services:
       NOMI_LISTEN: 0.0.0.0:7777
       NOMI_RELAYS: ${NOMI_RELAYS:-wss://yabu.me,wss://x.kojira.io}
       NOMI_BACKFILL: ${NOMI_BACKFILL:-0}
+      # mem_limitに達する前に、Goがメモリを回収するようにする。
+      GOMEMLIMIT: 850MiB
     volumes:
       - ./data/nomi:/data
     mem_limit: 1g

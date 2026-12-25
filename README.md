@@ -23,20 +23,29 @@ nak req -k 1 --search ビットコイン ws://localhost:7777 </dev/null
 | 変数 | 既定 | 内容 |
 | --- | --- | --- |
 | `NOMI_RELAYS` | `wss://yabu.me,wss://x.kojira.io` | 取得元のリレー |
+| `NOMI_BACKFILL` | `0` | 索引がこの件数になるまで、検索を提供しながら過去へ遡って取り込む |
 | `NOMI_BIND` | `127.0.0.1` | 公開するアドレス。LANに出すなら `0.0.0.0` |
 | `NOMI_TOKENIZER` | `bigram` | `unicode_segmenter` も選べる。変えたら `reindex` する |
 
 7777番はTLSなしで待ち受ける。インターネットに出す場合は、TLSを終端するリバースプロキシを前に置く。
 
-過去分の取り込みと作り直しは、`serve` を止めてから実行する。
+過去分は `NOMI_BACKFILL=10000000` のように指定すれば、検索を止めずに取り込める。取得元の候補は [eval/sources.md](eval/sources.md) にまとめた。
+
+検索の速度は `docker compose exec nomi /nomi bench` で測れる(`serve` 中でよい)。
+
+次のコマンドは、`serve` を止めてから実行する。
 
 ```sh
 docker compose stop nomi
-docker compose run --rm nomi backfill -count 1000000   # リレーから遡る。中断しても続きから再開
+docker compose run --rm nomi backfill -count 1000000   # リレーから遡り、kind 1をこの件数だけ追加する。中断しても続きから再開
 docker compose run --rm -T nomi import < events.jsonl  # nosdumpなどのJSONL
 docker compose run --rm nomi reindex                   # 正本から索引を作り直す(-kv でPebbleも復元)
+docker compose run --rm nomi status                    # 件数と、リレーごとの取得済み期間
+docker compose run --rm nomi purge                     # 削除済みの投稿をQuickwitから消す(serve中は1日1回、自動で行う)
 docker compose start nomi
 ```
+
+過去へ遡るときは、削除(kind 5)のうちkind 1の削除だと明示されたものだけを集める。ほかは手元の投稿にほとんど影響しなかった([理由](eval/sources.md))。
 
 ## 検索の動作
 
@@ -61,7 +70,6 @@ docker compose start nomi
 
 ## まだないもの
 
-- 削除済み投稿をQuickwitから物理的に消す処理(結果からは除外済み)
 - NIP-77による穴埋め(今は `REQ` で遡って埋める)
 - 監視、バックアップ、Umbrelアプリとしての梱包
 - 2億件に向けた対応。`reindex` は全IDをメモリに持つ

@@ -18,6 +18,9 @@ import (
 	"github.com/klauspost/compress/zstd"
 )
 
+// フィルタは1キーあたり10ビットなので、1億キー分にあたる。
+const kvCacheBytes = 128 << 20
+
 // KV は既読ID、削除の記録、リレーごとのチェックポイントを持つ。
 //
 //	s<id>          既読ID
@@ -28,7 +31,10 @@ type KV struct{ db *pebble.DB }
 
 func OpenKV(dir string) (*KV, error) {
 	// 照合の大半は未読のIDなので、ブルームフィルタでディスクを読まずに済ませる。
-	opts := &pebble.Options{Logger: quietLogger{}, Levels: make([]pebble.LevelOptions, 7)}
+	// 既定のキャッシュ(8MB)ではフィルタ自体が載りきらず、照合のたびに読み直してしまう。
+	cache := pebble.NewCache(kvCacheBytes)
+	defer cache.Unref()
+	opts := &pebble.Options{Logger: quietLogger{}, Cache: cache, Levels: make([]pebble.LevelOptions, 7)}
 	for i := range opts.Levels {
 		opts.Levels[i].FilterPolicy = bloom.FilterPolicy(10)
 	}

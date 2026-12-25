@@ -21,7 +21,7 @@ import (
 const usage = `usage: nomi <command> [flags]
 
   serve                    NIP-50リレーを起動し、NOMI_RELAYSを購読して取り込み続ける
-  backfill [-count N]      NOMI_RELAYSから過去に遡って取り込む(中断しても続きから再開)
+  backfill [-count N]      NOMI_RELAYSから過去に遡り、kind 1をN件取り込む(中断しても続きから再開)
   import [file.jsonl]      JSONL(nosdumpの出力など)を取り込む。省略時は標準入力
   reindex [-kv]            正本からインデックスを作り直す。-kvで既読IDと削除の記録も復元
   status                   収録範囲(リレーごとの期間)と件数を表示する
@@ -288,7 +288,7 @@ func reindex(ctx context.Context, data string, idx *Index, restoreKV bool) error
 		if err != nil {
 			return err
 		}
-		if _, ok := seen[e.Key()]; ok {
+		if _, ok := seen[e.Key()]; ok || e.Kind != 1 {
 			return nil
 		}
 		seen[e.Key()] = struct{}{}
@@ -304,6 +304,6 @@ func reindex(ctx context.Context, data string, idx *Index, restoreKV bool) error
 		return err
 	}
 	d := time.Since(start)
-	log.Printf("reindexed %d events into %s in %v (%.0f/s)", len(seen), idx.ID(), d.Round(time.Second), float64(len(seen))/d.Seconds())
+	log.Printf("reindexed %d notes into %s in %v (%.0f/s)", len(seen), idx.ID(), d.Round(time.Second), float64(len(seen))/d.Seconds())
 	return nil
 }
