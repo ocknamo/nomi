@@ -2,7 +2,6 @@ package main
 
 import (
 	"bytes"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"strconv"
@@ -41,9 +40,10 @@ func ParseEvent(raw []byte) (*Event, error) {
 	return e, nil
 }
 
-// Key は全件のIDをメモリに持つときのための、文字列より小さい表現。
-func (e *Event) Key() (k [32]byte) {
-	_, _ = hex.Decode(k[:], []byte(e.ID))
+// Key は全件のIDをメモリに持つときのための短い表現で、IDの先頭8バイト。
+// IDはハッシュ値なので、1,000万件でも衝突の確率は100万分の3ほどにとどまる。
+func (e *Event) Key() uint64 {
+	k, _ := strconv.ParseUint(e.ID[:16], 16, 64)
 	return k
 }
 

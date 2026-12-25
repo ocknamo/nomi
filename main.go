@@ -98,7 +98,7 @@ func run(ctx context.Context, cmd string, args []string, data string, idx *Index
 			return eachLine(r, func(line []byte) error { return push(ctx, g.in, item{raw: line}) })
 		})
 	case "reindex":
-		withKV := fs.Bool("kv", false, "既読IDと削除の記録も復元する")
+		withKV := fs.Bool("kv", false, "Pebbleを失ったときに、既読IDと削除の記録も復元する")
 		_ = fs.Parse(args)
 		return reindex(ctx, data, idx, *withKV)
 	case "status":
@@ -116,7 +116,12 @@ func run(ctx context.Context, cmd string, args []string, data string, idx *Index
 		queries := fs.String("queries", "eval/queries.txt", "検索語のファイル(1行1件)")
 		toks := fs.String("tokenizers", strings.Join(tokenizers, ","), "評価する方式(カンマ区切り)")
 		_ = fs.Parse(args)
-		return eval(ctx, data, idx.base, *queries, strings.Split(*toks, ","))
+		kv, err := OpenKV(data)
+		if err != nil {
+			return err
+		}
+		defer kv.Close()
+		return eval(ctx, data, kv, idx.base, *queries, strings.Split(*toks, ","))
 	case "bench":
 		queries := fs.String("queries", "eval/queries.txt", "検索語のファイル(1行1件)")
 		repeat := fs.Int("repeat", 5, "2巡目以降に繰り返す回数")
@@ -238,37 +243,39 @@ func serve(ctx context.Context, data string, idx *Index) error {
 	})
 }
 
-func reindex(ctx context.Context, data string, idx *Index, withKV bool) error {
-	var kv *KV
-	if withKV {
-		var err error
-		if kv, err = OpenKV(data); err != nil {
-			return err
-		}
-		defer kv.Close()
-	}
+func reindex(ctx context.Context, data string, idx *Index, restoreKV bool) error {
 	start := time.Now()
-	deleted, err := readDeletions(data)
+	kv, err := OpenKV(data)
 	if err != nil {
 		return err
+	}
+	defer kv.Close()
+	if restoreKV {
+		if err := restoreDeletions(data, kv); err != nil {
+			return err
+		}
 	}
 	if err := idx.Recreate(ctx); err != nil {
 		return err
 	}
 	// 停止のタイミングによっては正本にも重複が入るため、ここで除く。
-	seen := map[[32]byte]struct{}{}
+	seen := map[uint64]struct{}{}
 	var batch []*Event
 	flush := func() error {
 		var alive []*Event
 		for _, e := range batch {
-			if !deleted[deletion{e.ID, e.PubKey}] {
+			deleted, err := kv.Deleted(e.ID, e.PubKey)
+			if err != nil {
+				return err
+			}
+			if !deleted {
 				alive = append(alive, e)
 			}
 		}
 		if err := idx.Ingest(ctx, alive); err != nil {
 			return err
 		}
-		if kv != nil {
+		if restoreKV {
 			if err := kv.Commit(batch, nil); err != nil {
 				return err
 			}

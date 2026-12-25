@@ -89,12 +89,12 @@ func bench(ctx context.Context, x *Index, queryFile string, repeat int) error {
 }
 
 // eval は正本の全件走査(ContainsAll)を正解として、各方式を評価する。
-func eval(ctx context.Context, data, base, queryFile string, tokenizers []string) error {
+func eval(ctx context.Context, data string, kv *KV, base, queryFile string, tokenizers []string) error {
 	qs, err := readQueries(queryFile)
 	if err != nil {
 		return err
 	}
-	docs, err := findTruth(data, qs)
+	docs, err := findTruth(data, kv, qs)
 	if err != nil {
 		return err
 	}
@@ -223,15 +223,10 @@ func evalIndex(ctx context.Context, x *Index, qs []*evalQuery) ([]evalScore, []t
 }
 
 // findTruth は正本を並列に走査して各検索語の正解を集め、kind 1の件数を返す。
-func findTruth(data string, qs []*evalQuery) (int, error) {
+func findTruth(data string, kv *KV, qs []*evalQuery) (int, error) {
 	var mu sync.Mutex
 	var wg sync.WaitGroup
-	// 削除済みの投稿は、索引に入っていないか、消されるのを待っている。
-	deleted, err := readDeletions(data)
-	if err != nil {
-		return 0, err
-	}
-	seen := map[[32]byte]struct{}{}
+	seen := map[uint64]struct{}{}
 	var firstErr error
 	chunks := make(chan [][]byte, 8)
 	for range runtime.NumCPU() {
@@ -247,7 +242,8 @@ func findTruth(data string, qs []*evalQuery) (int, error) {
 						}
 						continue
 					}
-					if deleted[deletion{e.ID, e.PubKey}] {
+					// 削除済みの投稿は、索引に入っていないか、消されるのを待っている。
+					if deleted, _ := kv.Deleted(e.ID, e.PubKey); deleted {
 						continue
 					}
 					text := Normalize(e.Content)
@@ -268,7 +264,7 @@ func findTruth(data string, qs []*evalQuery) (int, error) {
 		})
 	}
 	var chunk [][]byte
-	err = ReadRaw(data, func(line []byte) error {
+	err := ReadRaw(data, func(line []byte) error {
 		if chunk = append(chunk, line); len(chunk) == 1000 {
 			chunks <- chunk
 			chunk = nil

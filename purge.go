@@ -56,9 +56,14 @@ func purgeDaily(ctx context.Context, kv *KV, idx *Index) {
 	}
 }
 
-// readDeletions は正本のkind 5から、削除の対象と削除者の組をすべて集める。
-func readDeletions(data string) (map[deletion]bool, error) {
-	out := map[deletion]bool{}
+// restoreDeletions は、正本のkind 5から削除の記録を復元する。
+func restoreDeletions(data string, kv *KV) error {
+	var batch []*Event
+	flush := func() error {
+		err := kv.Commit(batch, nil)
+		batch = batch[:0]
+		return err
+	}
 	err := ReadRaw(data, func(line []byte) error {
 		if !bytes.Contains(line, []byte(`"kind":5`)) { // 大半を占めるkind 1の解釈を省く
 			return nil
@@ -67,10 +72,13 @@ func readDeletions(data string) (map[deletion]bool, error) {
 		if err != nil || e.Kind != 5 {
 			return err
 		}
-		for _, id := range e.DeletedIDs() {
-			out[deletion{id, e.PubKey}] = true
+		if batch = append(batch, e); len(batch) >= batchEvents {
+			return flush()
 		}
 		return nil
 	})
-	return out, err
+	if err != nil {
+		return err
+	}
+	return flush()
 }
