@@ -341,3 +341,49 @@ func TestAdapterProtocol(t *testing.T) {
 		t.Errorf("last query = %+v", fs.last)
 	}
 }
+
+func TestWeb(t *testing.T) {
+	calls := 0
+	srv := httptest.NewServer(NewWeb(NewAdapter(&fakeSearch{}, fakeDel{}), func(context.Context) (webStats, error) {
+		calls++
+		return webStats{Notes: 7, Relays: []webRange{{"wss://a", 1, 2}}}, nil
+	}))
+	defer srv.Close()
+	get := func(path, accept string) (int, http.Header, string) {
+		req, _ := http.NewRequest("GET", srv.URL+path, nil)
+		req.Header.Set("Accept", accept)
+		res, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer res.Body.Close()
+		b, _ := io.ReadAll(res.Body)
+		return res.StatusCode, res.Header, string(b)
+	}
+	for path, want := range map[string]string{"/": "text/html", "/app.js": "text/javascript", "/style.css": "text/css", "/icon.svg": "image/svg+xml"} {
+		code, h, _ := get(path, "*/*")
+		if code != 200 || !strings.HasPrefix(h.Get("Content-Type"), want) || h.Get("Content-Security-Policy") != webCSP {
+			t.Errorf("%s: %d %v", path, code, h)
+		}
+	}
+	if code, _, _ := get("/none", "*/*"); code != 404 {
+		t.Errorf("/none: %d", code)
+	}
+	for range 2 {
+		if _, _, b := get("/stats", "*/*"); strings.TrimSpace(b) != `{"notes":7,"relays":[{"url":"wss://a","from":1,"to":2}]}` {
+			t.Errorf("/stats: %s", b)
+		}
+	}
+	if calls != 1 {
+		t.Errorf("stats called %d times, want 1 (cached)", calls)
+	}
+	// 同じアドレスで、リレーとしての動作は変わらない。
+	if _, h, b := get("/", "application/nostr+json"); h.Get("Content-Type") != "application/nostr+json" || !strings.Contains(b, "supported_nips") {
+		t.Errorf("NIP-11: %v %s", h, b)
+	}
+	ws, _, err := websocket.Dial(context.Background(), srv.URL, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ws.CloseNow()
+}

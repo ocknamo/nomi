@@ -1,0 +1,291 @@
+// 検索画面。nomi自身のNIP-50リレーに、同じアドレスのWebSocketで問い合わせる。
+// 投稿は他人が書いたデータなので、必ずtextContentで文字として扱う。
+const $ = (id) => document.getElementById(id);
+const FIRST = 30; // 最初に取る件数。投稿の読み出しが応答時間の大半を占めるため、少なく始める
+const LIMIT = 100; // リレー側の上限
+const TIMEOUT = 12000;
+const TOKEN = /(https?:\/\/[!-~]+|nostr:[a-z0-9]+)/gi;
+
+/* ---- リレーとの通信 ---- */
+
+let socket = null;
+let seq = 0;
+
+function connect() {
+  if (socket && socket.ws.readyState <= WebSocket.OPEN) return socket.ready;
+  const url = new URL("./", location.href);
+  url.protocol = url.protocol === "https:" ? "wss:" : "ws:";
+  const ws = new WebSocket(url);
+  const s = { ws, waiting: new Map() };
+  s.ready = new Promise((ok, ng) => {
+    ws.onopen = () => ok(s);
+    ws.onclose = () => {
+      ng(new Error("offline"));
+      for (const w of s.waiting.values()) w.fail(new Error("offline"));
+    };
+  });
+  ws.onmessage = (m) => {
+    const [type, id, body] = JSON.parse(m.data);
+    const w = s.waiting.get(id);
+    if (!w) return;
+    if (type === "EVENT") w.events.push(body);
+    else if (type === "EOSE") w.done(w.events);
+    else if (type === "CLOSED") w.fail(new Error(body));
+  };
+  socket = s;
+  return s.ready;
+}
+
+async function request(filter) {
+  const s = await connect();
+  const id = "g" + ++seq;
+  try {
+    return await new Promise((done, fail) => {
+      s.waiting.set(id, { events: [], done, fail });
+      setTimeout(() => fail(new Error("timeout")), TIMEOUT);
+      s.ws.send(JSON.stringify(["REQ", id, filter]));
+    });
+  } finally {
+    s.waiting.delete(id);
+  }
+}
+
+/* ---- NIP-19(npub、nevent) ---- */
+
+const ABC = "qpzry9x8gf2tvdw0s3jn54khce6mua7l";
+const bytes = (hex) => hex.match(/../g).map((x) => parseInt(x, 16));
+
+function bech32(hrp, data) {
+  const words = [];
+  let acc = 0, bits = 0;
+  for (const b of data) {
+    acc = ((acc << 8) | b) & 0xfff;
+    for (bits += 8; bits >= 5; ) words.push((acc >> (bits -= 5)) & 31);
+  }
+  if (bits) words.push((acc << (5 - bits)) & 31);
+  const codes = [...hrp].map((c) => c.charCodeAt(0));
+  let chk = 1;
+  for (const v of [...codes.map((c) => c >> 5), 0, ...codes.map((c) => c & 31), ...words, 0, 0, 0, 0, 0, 0]) {
+    const top = chk >>> 25;
+    chk = ((chk & 0x1ffffff) << 5) ^ v;
+    [0x3b6a57b2, 0x26508e6d, 0x1ea119fa, 0x3d4233dd, 0x2a1462b3].forEach((g, i) => { if ((top >> i) & 1) chk ^= g; });
+  }
+  chk ^= 1;
+  for (let i = 5; i >= 0; i--) words.push((chk >>> (5 * i)) & 31);
+  return hrp + "1" + words.map((w) => ABC[w]).join("");
+}
+
+const npub = (pubkey) => bech32("npub", bytes(pubkey));
+const nevent = (e) => bech32("nevent", [0, 32, ...bytes(e.id), 2, 32, ...bytes(e.pubkey), 3, 4, 0, 0, 0, e.kind]);
+const short = (s) => s.slice(0, 10) + "…" + s.slice(-4);
+
+/* ---- 一致した語の強調 ---- */
+
+const fold = (s) => s.normalize("NFKC").toLowerCase();
+const alnum = (c) => /[a-z0-9]/.test(c || "");
+
+function termsOf(q) {
+  const kept = q.split(/\s+/).filter((w) => !/^[a-z_]+:\S+$/.test(w)).join(" ");
+  return [...new Set(fold(kept.replace(TOKEN, " ")).split(/\s+/).map((w) => w.replace(/^"+|"+$/g, "")).filter(Boolean))];
+}
+
+// サーバーと同じ規則(NFKCと小文字で比べ、英数字の語は単語の先頭だけ)で一致箇所を探し、
+// 元の文字列での範囲を返す。半角カナの濁点などを1文字として扱うため、書記素ごとに対応を取る。
+function ranges(text, terms) {
+  const parts = window.Intl?.Segmenter ? Array.from(new Intl.Segmenter("ja").segment(text), (s) => s.segment) : [...text];
+  let folded = "", pos = 0;
+  const from = [], to = [];
+  for (const p of parts) {
+    const f = fold(p);
+    for (let i = 0; i < f.length; i++) { from.push(pos); to.push(pos + p.length); }
+    folded += f;
+    pos += p.length;
+  }
+  const found = [];
+  for (const t of terms) {
+    for (let i = folded.indexOf(t); i >= 0; i = folded.indexOf(t, i + 1)) {
+      if (alnum(t[0]) && alnum(folded[i - 1])) continue;
+      found.push([from[i], to[i + t.length - 1]]);
+    }
+  }
+  found.sort((a, b) => a[0] - b[0]);
+  const out = [];
+  for (const r of found) {
+    const last = out.at(-1);
+    if (last && r[0] <= last[1]) last[1] = Math.max(last[1], r[1]);
+    else out.push(r);
+  }
+  return out;
+}
+
+/* ---- 表示 ---- */
+
+function el(tag, props = {}, ...children) {
+  const n = Object.assign(document.createElement(tag), props);
+  n.append(...children);
+  return n;
+}
+
+const outside = (href, text) => el("a", { href, target: "_blank", rel: "noopener noreferrer nofollow", textContent: text });
+
+function body(content, terms) {
+  const out = [];
+  content.split(TOKEN).forEach((part, i) => {
+    if (i % 2) {
+      const ref = /^nostr:/i.test(part);
+      out.push(outside(ref ? "https://njump.me/" + part.slice(6) : part, ref ? short(part.slice(6)) : part.length > 60 ? part.slice(0, 57) + "…" : part));
+      return;
+    }
+    let at = 0;
+    for (const [a, b] of ranges(part, terms)) {
+      out.push(part.slice(at, a), el("mark", { textContent: part.slice(a, b) }));
+      at = b;
+    }
+    out.push(part.slice(at));
+  });
+  return out;
+}
+
+const when = new Intl.DateTimeFormat("ja-JP", { dateStyle: "medium", timeStyle: "short" });
+const day = new Intl.DateTimeFormat("ja-JP", { dateStyle: "medium" });
+
+function card(e, terms) {
+  const name = npub(e.pubkey);
+  const time = new Date(e.created_at * 1000);
+  const text = el("div", { className: "text" }, ...body(e.content.trim().replace(/\n\s*\n\s*\n/g, "\n\n"), terms));
+  const more = el("button", { className: "link", type: "button", textContent: "全文を表示", hidden: true });
+  const item = el("li", {},
+    el("div", { className: "meta" },
+      el("time", { dateTime: time.toISOString(), textContent: when.format(time) }),
+      el("button", { className: "link", type: "button", textContent: short(name), title: name + "\nこの人の投稿だけにする", onclick: () => go({ ...read(), by: e.pubkey, n: "" }) }),
+      Object.assign(outside("https://njump.me/" + nevent(e), "開く"), { title: "njump.meで開く" })),
+    text, more);
+  more.onclick = () => { text.classList.remove("cut"); text.scrollTop = 0; more.hidden = true; };
+
+  // 投稿者が注意書き(NIP-36)を付けた投稿は、読むと決めるまで隠す。
+  const warn = e.tags.find((t) => t[0] === "content-warning");
+  if (warn) {
+    text.hidden = true;
+    const show = el("button", { className: "link", type: "button", textContent: "注意書きのある投稿" + (warn[1] ? "(" + warn[1].slice(0, 80) + ")" : "") + "を表示" });
+    show.onclick = () => { text.hidden = false; show.remove(); clip(item); };
+    text.before(show);
+  }
+  return item;
+}
+
+// 長い投稿は畳み、最初に一致した箇所が見える位置まで送る。
+function clip(item) {
+  const text = item.querySelector(".text");
+  text.classList.add("cut");
+  if (text.scrollHeight <= text.clientHeight + 30) {
+    text.classList.remove("cut");
+    return;
+  }
+  item.querySelector(".text + .link").hidden = false;
+  const hit = text.querySelector("mark");
+  if (hit && hit.offsetTop + hit.offsetHeight > text.clientHeight) text.scrollTop = hit.offsetTop - text.clientHeight / 3;
+}
+
+function say(text, error = false) {
+  $("status").textContent = text;
+  $("status").classList.toggle("err", error);
+}
+
+function explain(err) {
+  if (/longer than/.test(err.message)) return "検索語が長すぎます。短くしてください。";
+  if (err.message === "timeout") return "時間内に結果が返りませんでした。もう一度お試しください。";
+  if (err.message === "offline") return "nomiに接続できません。起動しているか確認してください。";
+  return "検索できませんでした。しばらくしてからお試しください。";
+}
+
+/* ---- 検索条件(URLに持たせ、戻る操作や共有ができるようにする) ---- */
+
+function read() {
+  const p = new URLSearchParams(location.search);
+  const by = p.get("by") || "";
+  return { q: (p.get("q") || "").trim(), t: p.get("t") || "", s: p.get("s") || "", n: p.get("n") === "all" ? "all" : "", by: /^[0-9a-f]{64}$/.test(by) ? by : "" };
+}
+
+function go(state) {
+  const p = new URLSearchParams(Object.entries(state).filter(([, v]) => v));
+  history.pushState(null, "", p.size ? "?" + p : "./");
+  run();
+}
+
+let latest = 0;
+
+async function run() {
+  const mine = ++latest;
+  const st = read();
+  $("q").value = st.q;
+  $("t").value = st.t;
+  $("s").value = st.s;
+  // 一覧にない値がURLに書かれていたら、既定に戻す。
+  for (const k of ["t", "s"]) if ($(k).selectedIndex < 0) $(k).value = st[k] = "";
+  $("by").hidden = !st.by;
+  if (st.by) $("by").textContent = short(npub(st.by)) + " の投稿だけ ×";
+  document.title = st.q ? st.q + " - nomi" : "nomi";
+  $("help").hidden = !!st.q;
+  $("more").hidden = true;
+  const list = $("results");
+  if (!st.q) {
+    list.replaceChildren();
+    list.classList.remove("busy");
+    loadStats();
+    return;
+  }
+  list.classList.add("busy");
+  say("検索しています…");
+  // 新しい順は、候補が多いほど意味があるので最初から上限まで取る。
+  const limit = st.n || st.s === "new" ? LIMIT : FIRST;
+  const filter = { kinds: [1], search: st.q, limit };
+  if (st.by) filter.authors = [st.by];
+  if (st.t) filter.since = Math.floor(Date.now() / 1000) - st.t * 86400;
+  let events;
+  try {
+    events = await request(filter);
+  } catch (err) {
+    if (mine !== latest) return;
+    list.replaceChildren();
+    list.classList.remove("busy");
+    say(explain(err), true);
+    return;
+  }
+  if (mine !== latest) return; // 待つ間に次の検索が始まった
+  if (st.s === "new") events.sort((a, b) => b.created_at - a.created_at);
+  const terms = termsOf(st.q);
+  list.replaceChildren(...events.map((e) => card(e, terms)));
+  list.classList.remove("busy");
+  for (const item of list.children) clip(item);
+  if (!events.length) say("見つかりませんでした。" + (st.t || st.by ? "期間や投稿者の条件を外すか、" : "") + "語を短くすると見つかることがあります。");
+  else if (events.length < limit) say(events.length + "件");
+  else say("関連度の高い" + limit + "件" + (st.s === "new" ? "を、新しい順に並べています" : "を表示しています") + (limit === LIMIT ? "。続きは期間で絞り込めます。" : ""));
+  $("more").hidden = events.length < limit || limit === LIMIT;
+}
+
+async function loadStats() {
+  say("");
+  try {
+    const r = await fetch("stats");
+    if (!r.ok) throw new Error(r.status);
+    const s = await r.json();
+    if (read().q) return;
+    say(s.notes ? s.notes.toLocaleString("ja-JP") + "件の投稿を検索できます" : "まだ検索できる投稿がありません。取り込みが進むと増えていきます。");
+    $("range").hidden = !s.relays.length;
+    $("relays").replaceChildren(...s.relays.map((x) => el("li", {},
+      el("span", { textContent: x.url.replace(/^wss?:\/\//, "") }),
+      el("span", { textContent: day.format(x.from * 1000) + " 〜 " + day.format(x.to * 1000) }))));
+  } catch {
+    if (!read().q) say("収録件数を取得できません。Quickwitが起動しているか確認してください。", true);
+  }
+}
+
+$("form").onsubmit = (ev) => {
+  ev.preventDefault();
+  go({ ...read(), q: $("q").value.trim(), n: "" });
+};
+$("more").onclick = () => go({ ...read(), n: "all" });
+for (const id of ["t", "s"]) $(id).onchange = () => go({ ...read(), q: $("q").value.trim(), [id]: $(id).value });
+$("by").onclick = () => go({ ...read(), by: "" });
+addEventListener("popstate", run);
+run();

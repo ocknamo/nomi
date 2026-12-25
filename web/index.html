@@ -1,0 +1,52 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>nomi</title>
+<link rel="icon" href="icon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header>
+  <div class="in">
+    <h1><a href="./">nomi</a></h1>
+    <form id="form" role="search">
+      <div class="box">
+        <input id="q" name="q" type="search" aria-label="検索語" placeholder="Nostrの投稿を検索" autocomplete="off" autocapitalize="off" spellcheck="false" enterkeyhint="search" autofocus>
+        <button id="go">検索</button>
+      </div>
+      <div class="opts">
+        <label>期間
+          <select id="t" name="t">
+            <option value="">すべて</option>
+            <option value="1">24時間以内</option>
+            <option value="7">1週間以内</option>
+            <option value="30">1か月以内</option>
+            <option value="365">1年以内</option>
+          </select>
+        </label>
+        <label>並び順
+          <select id="s" name="s">
+            <option value="">関連度</option>
+            <option value="new">新しい順</option>
+          </select>
+        </label>
+        <button id="by" type="button" hidden></button>
+      </div>
+    </form>
+  </div>
+</header>
+<main class="in">
+  <p id="status" role="status"></p>
+  <div id="help">
+    <p>空白で区切ると、すべての語を含む投稿を探します。ひらがな1文字からでも検索できます。</p>
+    <details id="range" hidden><summary>収録している期間</summary><ul id="relays"></ul></details>
+  </div>
+  <ol id="results"></ol>
+  <button id="more" type="button" hidden>もっと見る</button>
+</main>
+<noscript><p class="in">検索にはJavaScriptが必要です。</p></noscript>
+<script type="module" src="app.js"></script>
+</body>
+</html>

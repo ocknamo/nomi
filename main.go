@@ -20,7 +20,7 @@ import (
 
 const usage = `usage: nomi <command> [flags]
 
-  serve                    NIP-50リレーを起動し、NOMI_RELAYSを購読して取り込み続ける
+  serve                    NIP-50リレーと検索画面を起動し、NOMI_RELAYSを購読して取り込み続ける
   backfill [-count N]      NOMI_RELAYSから過去に遡り、kind 1をN件取り込む(中断しても続きから再開)
   import [file.jsonl]      JSONL(nosdumpの出力など)を取り込む。省略時は標準入力
   reindex [-kv]            元データからインデックスを作り直す。-kvで既読IDと削除の記録も復元
@@ -212,14 +212,14 @@ func serve(ctx context.Context, data string, idx *Index) error {
 		}
 		srv := &http.Server{
 			Addr:              env("NOMI_LISTEN", "127.0.0.1:7777"),
-			Handler:           NewAdapter(idx, g.kv),
+			Handler:           NewWeb(NewAdapter(idx, g.kv), statsOf(idx, g.kv)),
 			ReadHeaderTimeout: 10 * time.Second,
 		}
 		ctx, cancel := context.WithCancel(ctx)
 		defer cancel()
 		errc := make(chan error, 1)
 		go func() {
-			log.Printf("NIP-50 relay on ws://%s (index %s)", srv.Addr, idx.ID())
+			log.Printf("NIP-50 relay on ws://%s, search page on http://%s (index %s)", srv.Addr, srv.Addr, idx.ID())
 			errc <- srv.ListenAndServe()
 			cancel()
 		}()
