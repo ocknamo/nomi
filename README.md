@@ -15,12 +15,13 @@ Nostrリレー ─→ nomi(取り込み) ─┬→ 元データ zstd圧縮JSONL 
 
 ## Umbrelで使う
 
-> Umbrelの実機ではまだ確かめていない。
+> Umbrel Homeの実機で動いている。検索の速さは実機では未測定。
 
 このリポジトリは、Umbrelのコミュニティアプリストアを兼ねる。App Storeの「Community App Stores」に `https://github.com/ocknamo/nomi` を追加し、nomiを入れる。
 
 - アプリを開くと検索画面が出る。Nostrクライアントには、検索リレーとして `ws://umbrel.local:7777` を登録する。
 - NostrクライアントはumbrelOSにログインできないため、認証をかけていない。**同じLANにいる人は誰でも検索できる。** 書き込みは受け付けない。
+- 取り込むリレーは、画面の「取り込みの状態」から選べる。設定の変更だけは、umbrelOSのログインが要る。
 - LANの外から使うときは、TailscaleやCloudflare Tunnelなどを前に置く。Cloudflare Tunnelのように誰でも届く形で公開するなら、認証も付ける。
 
 バックアップは、umbrelOSの「設定 > Backups」で外付けHDDを選ぶ。対象は受け取った投稿(元データ)だけで、索引とPebbleは除いてある。戻したあとの起動時に、元データから自動で作り直す。その間も画面は開けるが、見つからない投稿がある。
@@ -31,7 +32,7 @@ Nostrリレー ─→ nomi(取り込み) ─┬→ 元データ zstd圧縮JSONL 
 docker compose up -d --build
 ```
 
-`http://<ホスト>:7777` で検索画面が開く。コマンドからも検索できる。
+`http://<ホスト>:7777` で検索画面が開く。Umbrelと違って設定の変更にもログインを求めないため、信頼できるLANの中で使う。コマンドからも検索できる。
 
 ```sh
 nak req -k 1 --search ビットコイン ws://localhost:7777 </dev/null
@@ -41,12 +42,19 @@ nak req -k 1 --search ビットコイン ws://localhost:7777 </dev/null
 
 | 変数 | 既定 | 内容 |
 | --- | --- | --- |
-| `NOMI_RELAYS` | `wss://yabu.me,wss://x.kojira.io` | 取得元のリレー |
+| `NOMI_RELAYS` | `wss://yabu.me,wss://x.kojira.io` | 取得元のリレー。画面で選ぶと、そちらを優先する |
 | `NOMI_BACKFILL` | `0` | 索引がこの件数になるまで、検索を提供しながら過去へ遡って取り込む |
 | `NOMI_BIND` | `0.0.0.0` | 公開するアドレス。本体からだけ使うなら `127.0.0.1` |
 | `NOMI_TOKENIZER` | `bigram` | `unicode_segmenter` も選べる。変えたら `reindex` する |
 
 過去分は `NOMI_BACKFILL=10000000` のように指定すれば、検索を止めずに取り込める。ディスクの空きが20GBを切ると、遡るのをやめる(新着は取り込み続ける)。取得元の候補は [eval/sources.md](eval/sources.md) にまとめた。
+
+リレーの負担を抑えるため、次のようにつなぐ。
+
+- 1つのリレーに張る接続は1本だけ。新着の購読、止まっていた間の穴埋め、過去への遡りをすべてその上で行う。
+- 過去へ遡るときは、1ページ(最大1,000件)ごとに1秒以上休む。応答に長くかかったリレーでは、同じ長さだけ休む。リレー3つで毎秒700〜1,000件ほど集まる。
+- 要求を断られたら、切らずに1分以上待つ。続けて断られる間は、待ち時間を30分まで倍にしていく。
+- 切れたら、5秒から15分まで待ち時間を倍にしながらつなぎ直し、途中から続ける。
 
 検索の速度は `docker compose exec nomi /nomi bench` で測れる(`serve` 中でよい)。
 

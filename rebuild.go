@@ -50,11 +50,11 @@ func (r *Rebuild) Check(indexCreated bool) (err error) {
 	return r.kv.SetRebuild(empty || unfinished == 1)
 }
 
-// IfNeeded は、印があれば作り直す。
-func (r *Rebuild) IfNeeded(ctx context.Context) error {
+// IfNeeded は、印があれば作り直し、入れ直した件数を返す。
+func (r *Rebuild) IfNeeded(ctx context.Context) (notes int64, err error) {
 	restoreKV, needed, err := r.kv.Checkpoint('r', "")
 	if err != nil || !needed {
-		return err
+		return 0, err
 	}
 	log.Printf("rebuild: 索引を元データから作り直す")
 	return r.run(ctx, restoreKV == 1)
@@ -65,27 +65,28 @@ func (r *Rebuild) Run(ctx context.Context, restoreKV bool) (err error) {
 	if r.files, err = RawFiles(r.data); err != nil {
 		return err
 	}
-	return r.run(ctx, restoreKV)
+	_, err = r.run(ctx, restoreKV)
+	return err
 }
 
-func (r *Rebuild) run(ctx context.Context, restoreKV bool) error {
+func (r *Rebuild) run(ctx context.Context, restoreKV bool) (notes int64, err error) {
 	start := time.Now()
 	rebuilt.Store(0)
 	defer rebuilt.Store(-1)
 	if err := r.kv.SetRebuild(restoreKV); err != nil {
-		return err
+		return 0, err
 	}
 	if restoreKV {
 		if err := r.restoreDeletions(ctx); err != nil {
-			return err
+			return 0, err
 		}
 	}
 	if err := r.idx.Recreate(ctx); err != nil {
-		return err
+		return 0, err
 	}
 	twice, err := r.findRepeated(ctx)
 	if err != nil {
-		return err
+		return 0, err
 	}
 	err = r.each(ctx, func(line []byte) (*Event, error) {
 		e, err := ParseEvent(line)
@@ -120,16 +121,16 @@ func (r *Rebuild) run(ctx context.Context, restoreKV bool) error {
 		return r.kv.Commit(batch, nil)
 	})
 	if err != nil {
-		return err
+		return 0, err
 	}
 	if restoreKV {
 		if err := restoreProgress(r.data, r.kv); err != nil {
-			return err
+			return 0, err
 		}
 	}
 	d, n := time.Since(start), rebuilt.Load()
 	log.Printf("reindexed %d notes into %s in %v (%.0f/s)", n, r.idx.ID(), d.Round(time.Second), float64(n)/d.Seconds())
-	return r.kv.ClearRebuild()
+	return n, r.kv.ClearRebuild()
 }
 
 // each は元データを順に読み、pickが返したイベントをまとめてflushに渡す。
@@ -276,14 +277,7 @@ func writeProgress(data string, ps []progress) error {
 	if err != nil {
 		return err
 	}
-	name := progressFile(data)
-	if err := os.MkdirAll(filepath.Dir(name), 0o755); err != nil {
-		return err
-	}
-	if err := os.WriteFile(name+".tmp", b, 0o644); err != nil {
-		return err
-	}
-	return os.Rename(name+".tmp", name)
+	return writeFileAtomic(progressFile(data), b)
 }
 
 func restoreProgress(data string, kv *KV) error {

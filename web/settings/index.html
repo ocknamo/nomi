@@ -1,0 +1,36 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>取り込むリレー - nomi</title>
+<link rel="icon" href="../icon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="../style.css">
+</head>
+<body>
+<header>
+  <div class="in">
+    <h1><a href="../">nomi</a></h1>
+    <h2>取り込むリレー</h2>
+  </div>
+</header>
+<main class="in settings">
+  <p>選んだリレーごとに接続を1本だけ張ります。過去の投稿は、リレーに負担をかけないよう1ページごとに休みながら集めます。</p>
+  <p id="target" hidden></p>
+  <form id="form">
+    <ul id="list"></ul>
+    <label for="url">一覧にないリレーを足す</label>
+    <div class="add">
+      <input id="url" type="text" inputmode="url" placeholder="wss://relay.example.com" autocomplete="off" autocapitalize="off" spellcheck="false">
+      <button id="add" type="button">足す</button>
+    </div>
+    <button id="save" disabled>保存する</button>
+    <p id="status" role="status"></p>
+  </form>
+  <p>外したリレーの投稿も、取り込み済みの分は残ります。選び直すと、外していた間の分から続けて集めます。</p>
+  <p><a href="../">検索に戻る</a></p>
+</main>
+<noscript><p class="in">設定にはJavaScriptが必要です。</p></noscript>
+<script type="module" src="settings.js"></script>
+</body>
+</html>

@@ -1,13 +1,17 @@
 package main
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"sort"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -15,12 +19,17 @@ import (
 	"github.com/nbd-wtf/go-nostr"
 )
 
-// fakeRelay は1回にcap件までしか返さないリレー。dropAfterを超えるREQで接続を切る。
+// fakeRelay は1回にcap件までしか返さないリレー。REQには1から番号を振り、
+// dropAtに当たれば接続を切り、rejectAtに当たればCLOSEDで断る。
 type fakeRelay struct {
-	events    []*Event
-	cap       int
-	reqs      int
-	dropAfter int
+	mu               sync.Mutex
+	events           []*Event // 新しい順
+	cap              int
+	dropAt, rejectAt map[int]bool
+
+	reqs, conns, open, maxOpen int
+	untils                     []int64 // kind 1だけを遡るREQのuntil
+	late                       chan *Event
 }
 
 func (r *fakeRelay) ServeHTTP(w http.ResponseWriter, req *http.Request) {
@@ -28,7 +37,20 @@ func (r *fakeRelay) ServeHTTP(w http.ResponseWriter, req *http.Request) {
 	if err != nil {
 		return
 	}
-	defer ws.CloseNow()
+	r.mu.Lock()
+	r.conns++
+	r.open++
+	r.maxOpen = max(r.maxOpen, r.open)
+	r.mu.Unlock()
+	done := make(chan struct{})
+	defer func() {
+		close(done)
+		r.mu.Lock()
+		r.open--
+		r.mu.Unlock()
+		ws.CloseNow()
+	}()
+	send := func(s string) { _ = ws.Write(req.Context(), websocket.MessageText, []byte(s)) }
 	for {
 		_, b, err := ws.Read(req.Context())
 		if err != nil {
@@ -39,8 +61,17 @@ func (r *fakeRelay) ServeHTTP(w http.ResponseWriter, req *http.Request) {
 		if string(m[0]) != `"REQ"` {
 			continue
 		}
-		if r.reqs++; r.reqs == r.dropAfter {
+		r.mu.Lock()
+		r.reqs++
+		n := r.reqs
+		drop, reject := r.dropAt[n], r.rejectAt[n]
+		r.mu.Unlock()
+		if drop {
 			return
+		}
+		if reject {
+			send(fmt.Sprintf(`["CLOSED",%s,"rate-limited: slow down"]`, m[1]))
+			continue
 		}
 		sent := map[string]bool{}
 		for _, raw := range m[2:] {
@@ -48,18 +79,55 @@ func (r *fakeRelay) ServeHTTP(w http.ResponseWriter, req *http.Request) {
 			if err := json.Unmarshal(raw, &f); err != nil {
 				panic(err)
 			}
+			if len(f.Kinds) == 1 && f.Kinds[0] == 1 {
+				r.mu.Lock()
+				r.untils = append(r.untils, int64(*f.Until))
+				r.mu.Unlock()
+			}
 			n := 0
-			for _, e := range r.events { // 新しい順に並んでいる
+			for _, e := range r.events {
 				if n < min(r.cap, f.Limit) && f.Matches(&e.Event) {
 					n++
 					if !sent[e.ID] {
 						sent[e.ID] = true
-						_ = ws.Write(req.Context(), websocket.MessageText, []byte(fmt.Sprintf(`["EVENT",%s,%s]`, m[1], e.Raw)))
+						send(fmt.Sprintf(`["EVENT",%s,%s]`, m[1], e.Raw))
 					}
 				}
 			}
 		}
-		_ = ws.Write(req.Context(), websocket.MessageText, []byte(fmt.Sprintf(`["EOSE",%s]`, m[1])))
+		send(fmt.Sprintf(`["EOSE",%s]`, m[1]))
+		if string(m[1]) == `"live"` && r.late != nil {
+			send(`["EOSE","live"]`) // 2回送るリレーがあっても切らない
+			go func() {
+				select {
+				case e := <-r.late:
+					send(fmt.Sprintf(`["EVENT","live",%s]`, e.Raw))
+				case <-done:
+				}
+			}()
+		}
+	}
+}
+
+// fastRetry は、待ち時間を試験用に短くする。
+func fastRetry(t *testing.T) {
+	pause, reconnect, rejected := pagePause, reconnectWait, rejectedWait
+	t.Cleanup(func() { pagePause, reconnectWait, rejectedWait = pause, reconnect, rejected })
+	pagePause = time.Millisecond
+	reconnectWait = backoff{first: time.Millisecond, max: 10 * time.Millisecond}
+	rejectedWait = reconnectWait
+}
+
+func TestBackoff(t *testing.T) {
+	b := backoff{first: 5 * time.Second, max: 30 * time.Second}
+	var got []time.Duration
+	for range 5 {
+		got = append(got, b.next()/time.Second)
+	}
+	b.reset()
+	got = append(got, b.next()/time.Second)
+	if want := []time.Duration{5, 10, 20, 30, 30, 5}; !slices.Equal(got, want) {
+		t.Errorf("waits = %v, want %v", got, want)
 	}
 }
 
@@ -78,8 +146,9 @@ func signedAt(t *testing.T, at int64, kind int, content string, tags ...nostr.Ta
 }
 
 func TestBackfill(t *testing.T) {
+	fastRetry(t)
 	now := time.Now().Unix()
-	relay := &fakeRelay{cap: 4, dropAfter: 4}
+	relay := &fakeRelay{cap: 4, dropAt: map[int]bool{4: true}, rejectAt: map[int]bool{2: true, 6: true, 7: true}}
 	target := strings.Repeat("a", 64)
 	var wantNotes, wantDels int
 	for i := range 20 {
@@ -114,9 +183,7 @@ func TestBackfill(t *testing.T) {
 		g := NewIngestor(kv, raw, idx)
 		done := make(chan error, 1)
 		go func() { done <- g.Run(context.Background()) }()
-		if err := Backfill(context.Background(), g, url, count); err != nil {
-			t.Fatal(err)
-		}
+		(&Relay{g: g, url: url, target: count}).Run(context.Background())
 		close(g.in)
 		if err := <-done; err != nil {
 			t.Fatal(err)
@@ -128,8 +195,9 @@ func TestBackfill(t *testing.T) {
 	if notes != int64(wantNotes) || stored != int64(wantNotes+wantDels) {
 		t.Errorf("notes = %d, stored = %d, want %d and %d", notes, stored, wantNotes, wantNotes+wantDels)
 	}
-	if relay.reqs <= relay.dropAfter {
-		t.Errorf("relay got %d requests, want a reconnect", relay.reqs)
+	// 張り直すのは切られたときだけで、断られたときはつないだまま待つ。
+	if relay.conns != 2 {
+		t.Errorf("relay got %d connections, want 2", relay.conns)
 	}
 	// 再開しても、取得済みの分は増えない。
 	if notes, stored = run(1000); notes != 0 || stored != 0 {
@@ -139,5 +207,214 @@ func TestBackfill(t *testing.T) {
 	oldest := int64(relay.events[len(relay.events)-1].CreatedAt)
 	if len(r) != 1 || r[0].from > oldest || r[0].to < now {
 		t.Errorf("ranges = %+v, oldest %d", r, oldest)
+	}
+}
+
+// serve中は、新着の購読、止まっていた間の穴埋め、過去への遡りを1本の接続で行う。
+func TestRelayUsesOneConnection(t *testing.T) {
+	fastRetry(t)
+	now := time.Now().Unix()
+	relay := &fakeRelay{cap: 5, dropAt: map[int]bool{4: true, 12: true}, late: make(chan *Event)}
+	const each = 30
+	for i := range each { // 止まっていた1時間の分
+		relay.events = append(relay.events, signedAt(t, now-60-int64(i)*100, 1, fmt.Sprint("停止中", i)))
+	}
+	for i := range each { // まだ遡っていない分
+		relay.events = append(relay.events, signedAt(t, now-20000-int64(i)*100, 1, fmt.Sprint("過去", i)))
+	}
+	rs := httptest.NewServer(relay)
+	defer rs.Close()
+	url := "ws" + strings.TrimPrefix(rs.URL, "http")
+	qs := httptest.NewServer(&fakeQuickwit{})
+	defer qs.Close()
+	idx, _ := NewIndex(qs.URL, Bigram)
+	dir := t.TempDir()
+	kv, err := OpenKV(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer kv.Close()
+	if err := kv.Commit(nil, []checkpoint{{'h', url, now - 3600}, {'l', url, now - 10000}}); err != nil {
+		t.Fatal(err)
+	}
+	raw, _ := NewRawWriter(dir)
+	defer raw.Close()
+	g := NewIngestor(kv, raw, idx)
+	ingested := make(chan error, 1)
+	go func() { ingested <- g.Run(context.Background()) }()
+	ctx, cancel := context.WithCancel(context.Background())
+	stopped := make(chan struct{})
+	go func() { (&Relay{g: g, url: url, live: true, target: 1000}).Run(ctx); close(stopped) }()
+
+	until := func(what string, ok func() bool) {
+		t.Helper()
+		for range 1000 {
+			if ok() {
+				return
+			}
+			time.Sleep(10 * time.Millisecond)
+		}
+		t.Fatalf("timed out waiting for %s (notes=%d)", what, g.Notes.Load())
+	}
+	until("the gap and the past", func() bool { return g.Notes.Load() == 2*each })
+	relay.late <- signedAt(t, now, 1, "新着")
+	until("a live note", func() bool { return g.Notes.Load() == 2*each+1 })
+	until("the newer edge", func() bool { hi, _, _ := kv.Checkpoint('h', url); return hi >= now })
+	cancel()
+	<-stopped
+	close(g.in)
+	if err := <-ingested; err != nil {
+		t.Fatal(err)
+	}
+	relay.mu.Lock()
+	defer relay.mu.Unlock()
+	if relay.conns != 3 || relay.maxOpen != 1 {
+		t.Errorf("connections = %d (at most %d at once), want 3 and 1", relay.conns, relay.maxOpen)
+	}
+	// 切れても、遡った位置から続ける。
+	if !slices.IsSortedFunc(relay.untils, func(a, b int64) int { return cmp.Compare(b, a) }) {
+		t.Errorf("went back to newer pages: %v", relay.untils)
+	}
+}
+
+// 位置を記録する直前に切れても、遡り終えたことにしない。
+func TestBackfillInterruptedAtCheckpoint(t *testing.T) {
+	relay := &fakeRelay{cap: 5, events: []*Event{signedAt(t, time.Now().Unix()-100, 1, "過去")}}
+	rs := httptest.NewServer(relay)
+	defer rs.Close()
+	kv, err := OpenKV(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer kv.Close()
+	g := &Ingestor{kv: kv, in: make(chan item)}
+	r := &Relay{g: g, url: "ws" + strings.TrimPrefix(rs.URL, "http"), target: 1000}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	done := make(chan error, 1)
+	go func() { done <- r.connect(ctx) }()
+	for (<-g.in).raw == nil { // 投稿が来るまでの2つは、最初の位置の記録
+	}
+	time.Sleep(100 * time.Millisecond) // 次の記録を渡そうとして待っているところで切る
+	cancel()
+	if err := <-done; err == nil {
+		t.Error("connect returned nil after a cut")
+	}
+	if r.pastDone {
+		t.Error("the backfill was marked done")
+	}
+}
+
+// 画面でリレーを選び直すと、保存され、その場でつなぎ替わる。
+func TestRelaySettings(t *testing.T) {
+	fastRetry(t)
+	now := time.Now().Unix()
+	var relays [2]*fakeRelay
+	var urls [2]string
+	for i := range relays {
+		relays[i] = &fakeRelay{cap: 5, events: []*Event{signedAt(t, now-100, 1, fmt.Sprint("リレー", i))}}
+		srv := httptest.NewServer(relays[i])
+		defer srv.Close()
+		urls[i] = "ws" + strings.TrimPrefix(srv.URL, "http")
+	}
+	qs := httptest.NewServer(&fakeQuickwit{})
+	defer qs.Close()
+	idx, _ := NewIndex(qs.URL, Bigram)
+	dir := t.TempDir()
+	kv, err := OpenKV(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer kv.Close()
+	raw, _ := NewRawWriter(dir)
+	defer raw.Close()
+	g := NewIngestor(kv, raw, idx)
+	ingested := make(chan error, 1)
+	go func() { ingested <- g.Run(context.Background()) }()
+	col, err := NewCollector(g, dir, urls[:1], 1000)
+	if err != nil {
+		t.Fatal(err)
+	}
+	web := httptest.NewServer(NewWeb(NewAdapter(&fakeSearch{}, fakeDel{}), func(context.Context) (webStats, error) { return webStats{}, nil }, col))
+	defer web.Close()
+	put := func(body, origin string) (int, string) {
+		t.Helper()
+		req, _ := http.NewRequest("PUT", web.URL+"/settings/relays", strings.NewReader(body))
+		req.Header.Set("Origin", origin)
+		res, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer res.Body.Close()
+		b, _ := io.ReadAll(res.Body)
+		return res.StatusCode, strings.TrimSpace(string(b))
+	}
+	open := func() (out [2]int) {
+		for i, r := range relays {
+			r.mu.Lock()
+			out[i] = r.open
+			r.mu.Unlock()
+		}
+		return out
+	}
+	until := func(what string, ok func() bool) {
+		t.Helper()
+		for range 500 {
+			if ok() {
+				return
+			}
+			time.Sleep(10 * time.Millisecond)
+		}
+		t.Fatalf("timed out waiting for %s (open=%v notes=%d)", what, open(), g.Notes.Load())
+	}
+
+	col.Start(context.Background(), 1000)
+	until("the first relay", func() bool { return g.Notes.Load() == 1 && open() == [2]int{1, 0} })
+
+	// ほかのサイトから書き換えられず、読めないURLは何も変えない。
+	good := fmt.Sprintf(`{"relays":[%q]}`, urls[1])
+	if code, _ := put(good, "http://evil.example"); code != 403 {
+		t.Errorf("cross-origin: %d", code)
+	}
+	for _, bad := range []string{`x`, `{"relays":["https://a"]}`, `{"relays":["wss://"]}`, `{"relays":["wss://u:p@a"]}`, `{"relays":["yabu.me"]}`} {
+		if code, _ := put(bad, web.URL); code != 400 {
+			t.Errorf("%s: %d", bad, code)
+		}
+	}
+	if got := col.Relays(); !slices.Equal(got, urls[:1]) {
+		t.Errorf("relays = %v", got)
+	}
+
+	code, body := put(fmt.Sprintf(`{"relays":[%q,%q]}`, urls[1]+"/", urls[1]), web.URL)
+	if want := fmt.Sprintf(`{"relays":[%q],"target":1000}`, urls[1]); code != 200 || body != want {
+		t.Errorf("put: %d %s, want %s", code, body, want)
+	}
+	until("the switch", func() bool { return g.Notes.Load() == 2 && open() == [2]int{0, 1} })
+	until("the ranges", func() bool { rs, _ := kv.Ranges(); return len(rs) == 2 })
+	st, err := col.States()
+	if err != nil || len(st) != 2 || st[0].URL != urls[1] || !st[0].Enabled || st[0].To == 0 || st[1].URL != urls[0] || st[1].Enabled {
+		t.Errorf("states = %+v (%v)", st, err)
+	}
+	// 1つも選ばなければ、取り込みを止める。
+	if code, _ := put(`{"relays":[]}`, web.URL); code != 200 {
+		t.Errorf("empty: %d", code)
+	}
+	until("the pause", func() bool { return open() == [2]int{} })
+	if got, err := loadRelays(dir, urls[:]); err != nil || len(got) != 0 {
+		t.Errorf("saved relays = %v (%v)", got, err)
+	}
+	put(good, web.URL)
+	until("the restart", func() bool { return open() == [2]int{0, 1} })
+	col.Stop()
+	put(good, web.URL) // 終了の途中で保存されても、つなぎ直さない
+	if len(col.jobs) != 0 {
+		t.Error("a relay was started after Stop")
+	}
+	close(g.in)
+	if err := <-ingested; err != nil {
+		t.Fatal(err)
+	}
+	if relays[0].conns != 1 || relays[0].maxOpen != 1 || relays[1].maxOpen != 1 {
+		t.Errorf("connections: %d, at most %d and %d at once", relays[0].conns, relays[0].maxOpen, relays[1].maxOpen)
 	}
 }

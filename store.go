@@ -203,6 +203,17 @@ func freeBytes(dir string) (uint64, error) {
 	return st.Bavail * uint64(st.Bsize), nil
 }
 
+// writeFileAtomic は、途中で止まっても元の内容が残るように置き換える。
+func writeFileAtomic(name string, b []byte) error {
+	if err := os.MkdirAll(filepath.Dir(name), 0o755); err != nil {
+		return err
+	}
+	if err := os.WriteFile(name+".tmp", b, 0o644); err != nil {
+		return err
+	}
+	return os.Rename(name+".tmp", name)
+}
+
 // RawWriter は元データとなるzstd圧縮JSONLへの追記。バッチごとに独立したフレームを書くため、
 // 書き込み途中で停止しても、失われるのは最後のフレームだけで済む。
 type RawWriter struct {

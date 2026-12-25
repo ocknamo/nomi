@@ -20,18 +20,20 @@ var webFiles embed.FS
 const webCSP = "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; connect-src 'self'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'"
 
 type webStats struct {
-	Notes      int64      `json:"notes"`
-	Rebuilding int64      `json:"rebuilding"` // 作り直しで済んだ件数。動いていなければ-1
-	FreeBytes  uint64     `json:"free_bytes"`
-	Now        int64      `json:"now"`
-	Relays     []progress `json:"relays"`
+	Notes      int64        `json:"notes"`
+	Rebuilding int64        `json:"rebuilding"` // 作り直しで済んだ件数。動いていなければ-1
+	FreeBytes  uint64       `json:"free_bytes"`
+	Now        int64        `json:"now"`
+	Relays     []relayState `json:"relays"`
 }
 
-// NewWeb は検索画面を返す。WebSocketとNIP-11の要求はrelayに渡す。
-func NewWeb(relay http.Handler, stats func(context.Context) (webStats, error)) http.Handler {
+// NewWeb は検索画面と設定画面を返す。WebSocketとNIP-11の要求はrelayに渡す。
+// umbrelOSでは、/settingsの下だけログインを求める(ocknamo-nomi/docker-compose.yml)。
+func NewWeb(relay http.Handler, stats func(context.Context) (webStats, error), c *Collector) http.Handler {
 	files, _ := fs.Sub(webFiles, "web")
 	static := http.FileServerFS(files)
-	cached := cacheStats(stats, 10*time.Second)
+	selection := http.NewCrossOriginProtection().Handler(relaySettings(c))
+	cached := cacheStats(stats, 5*time.Second)
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if strings.EqualFold(r.Header.Get("Upgrade"), "websocket") || strings.Contains(r.Header.Get("Accept"), "application/nostr+json") {
 			relay.ServeHTTP(w, r)
@@ -42,7 +44,12 @@ func NewWeb(relay http.Handler, stats func(context.Context) (webStats, error)) h
 		h.Set("X-Content-Type-Options", "nosniff")
 		h.Set("Referrer-Policy", "no-referrer")
 		h.Set("Cache-Control", "no-cache")
-		if r.URL.Path != "/stats" {
+		switch r.URL.Path {
+		case "/stats":
+		case "/settings/relays":
+			selection.ServeHTTP(w, r)
+			return
+		default:
 			static.ServeHTTP(w, r)
 			return
 		}
@@ -54,6 +61,38 @@ func NewWeb(relay http.Handler, stats func(context.Context) (webStats, error)) h
 		}
 		h.Set("Content-Type", "application/json")
 		_ = json.NewEncoder(w).Encode(st)
+	})
+}
+
+// relaySettings は、取り込むリレーの選択を返し、書き換える。
+func relaySettings(c *Collector) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.Method {
+		case http.MethodGet:
+		case http.MethodPut:
+			var s settings
+			if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 64<<10)).Decode(&s); err != nil {
+				http.Error(w, "読み取れない内容です", http.StatusBadRequest)
+				return
+			}
+			urls, err := checkRelays(s.Relays)
+			if err != nil {
+				http.Error(w, err.Error(), http.StatusBadRequest)
+				return
+			}
+			if err := c.SetRelays(urls); err != nil {
+				log.Printf("settings: %v", err)
+				http.Error(w, "保存できませんでした", http.StatusInternalServerError)
+				return
+			}
+			log.Printf("settings: relays = %s", strings.Join(urls, " "))
+		default:
+			w.Header().Set("Allow", "GET, PUT")
+			http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(map[string]any{"relays": c.Relays(), "target": c.Target})
 	})
 }
 
@@ -79,13 +118,13 @@ func cacheStats(stats func(context.Context) (webStats, error), ttl time.Duration
 }
 
 // statsOf は、画面に出す件数、空き容量、リレーごとの取得済みの期間をまとめる。
-func statsOf(data string, idx *Index, kv *KV) func(context.Context) (webStats, error) {
+func statsOf(data string, idx *Index, c *Collector) func(context.Context) (webStats, error) {
 	return func(ctx context.Context) (webStats, error) {
 		st, err := idx.Stats(ctx)
 		if err != nil {
 			return webStats{}, err
 		}
-		relays, err := progressOf(kv)
+		relays, err := c.States()
 		if err != nil {
 			return webStats{}, err
 		}

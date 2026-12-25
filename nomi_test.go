@@ -208,12 +208,15 @@ func TestRestore(t *testing.T) {
 	defer srv.Close()
 	idx, _ := NewIndex(srv.URL, Bigram)
 	// startはコマンドと同じ経路で起動し、必要なら直してからevsを取り込む。
+	var restored int64
 	start := func(evs ...*Event) {
 		t.Helper()
-		err := ingest(ctx, dir, idx, func(ctx context.Context, g *Ingestor, repair func(context.Context) error) error {
-			if err := repair(ctx); err != nil {
+		err := ingest(ctx, dir, idx, func(ctx context.Context, g *Ingestor, repair func(context.Context) (int64, error)) error {
+			n, err := repair(ctx)
+			if err != nil {
 				return err
 			}
+			restored = n
 			for _, e := range evs {
 				g.in <- item{raw: e.Raw}
 			}
@@ -273,6 +276,9 @@ func TestRestore(t *testing.T) {
 	qw.noIndex, qw.docs = true, nil
 	start(keep, fresh)
 	want("restored", keep, fresh)
+	if restored != 2 { // 削除済みの1件を含む
+		t.Errorf("restored %d notes, want 2", restored)
+	}
 	withKV(func(kv *KV) {
 		for _, e := range []*Event{keep, gone, del, byOther, fresh} {
 			if ok, _ := kv.Seen(e.ID); !ok {
@@ -292,6 +298,9 @@ func TestRestore(t *testing.T) {
 	start()
 	if len(qw.docs) != 1 {
 		t.Errorf("rebuilt without need: %d docs", len(qw.docs))
+	}
+	if restored != 0 {
+		t.Errorf("restored %d notes without a rebuild", restored)
 	}
 	// 索引だけを失った場合と、作り直しの途中で止まった場合。
 	qw.noIndex, qw.docs = true, nil
@@ -465,8 +474,8 @@ func TestWeb(t *testing.T) {
 	calls := 0
 	srv := httptest.NewServer(NewWeb(NewAdapter(&fakeSearch{}, fakeDel{}), func(context.Context) (webStats, error) {
 		calls++
-		return webStats{Notes: 7, Rebuilding: -1, Relays: []progress{{"wss://a", 1, 2}}}, nil
-	}))
+		return webStats{Notes: 7, Rebuilding: -1, Relays: []relayState{{progress: progress{"wss://a", 1, 2}, Enabled: true}}}, nil
+	}, nil))
 	defer srv.Close()
 	get := func(path, accept string) (int, http.Header, string) {
 		req, _ := http.NewRequest("GET", srv.URL+path, nil)
@@ -479,7 +488,7 @@ func TestWeb(t *testing.T) {
 		b, _ := io.ReadAll(res.Body)
 		return res.StatusCode, res.Header, string(b)
 	}
-	for path, want := range map[string]string{"/": "text/html", "/app.js": "text/javascript", "/style.css": "text/css", "/icon.svg": "image/svg+xml"} {
+	for path, want := range map[string]string{"/": "text/html", "/app.js": "text/javascript", "/style.css": "text/css", "/icon.svg": "image/svg+xml", "/settings/": "text/html", "/settings/settings.js": "text/javascript"} {
 		code, h, _ := get(path, "*/*")
 		if code != 200 || !strings.HasPrefix(h.Get("Content-Type"), want) || h.Get("Content-Security-Policy") != webCSP {
 			t.Errorf("%s: %d %v", path, code, h)
@@ -489,7 +498,7 @@ func TestWeb(t *testing.T) {
 		t.Errorf("/none: %d", code)
 	}
 	for range 2 {
-		if _, _, b := get("/stats", "*/*"); strings.TrimSpace(b) != `{"notes":7,"rebuilding":-1,"free_bytes":0,"now":0,"relays":[{"url":"wss://a","from":1,"to":2}]}` {
+		if _, _, b := get("/stats", "*/*"); strings.TrimSpace(b) != `{"notes":7,"rebuilding":-1,"free_bytes":0,"now":0,"relays":[{"url":"wss://a","from":1,"to":2,"enabled":true}]}` {
 			t.Errorf("/stats: %s", b)
 		}
 	}

@@ -1,0 +1,98 @@
+// 取り込むリレーの選択。保存すると、nomiがその場でつなぎ替える。
+const $ = (id) => document.getElementById(id);
+
+// 2026年12月に調べた結果(eval/sources.md)。過去分の多さと偏りがわかるようにする。
+const KNOWN = {
+  "wss://relay.ditto.pub": "最も多い。kind 1を約8,200万件持つ",
+  "wss://yabu.me": "日本語が中心",
+  "wss://nostr.data.haus": "過去分がある",
+  "wss://x.kojira.io": "日本語が中心。yabu.meとほぼ同じ内容",
+  "wss://relay.momostr.pink": "他のSNSから転送された投稿が中心",
+  "wss://nostr.oxtr.dev": "過去分がある",
+  "wss://relay.fountain.fm": "過去分がある。応答が遅い",
+  "wss://nos.lol": "最近の投稿が中心",
+  "wss://relay.primal.net": "直近の投稿だけが多い",
+};
+
+function say(text, error = false) {
+  $("status").textContent = text;
+  $("status").classList.toggle("err", error);
+}
+
+function row(url, checked) {
+  const box = Object.assign(document.createElement("input"), { type: "checkbox", value: url, checked });
+  const name = Object.assign(document.createElement("b"), { textContent: url.replace(/^wss:\/\//, "") });
+  const note = Object.assign(document.createElement("small"), { textContent: KNOWN[url] || "" });
+  const text = document.createElement("span");
+  text.append(name, note);
+  const label = document.createElement("label");
+  label.append(box, text);
+  const li = document.createElement("li");
+  li.append(label);
+  return li;
+}
+
+const boxes = () => [...$("list").querySelectorAll("input")];
+
+function show(s) {
+  const urls = new Set([...Object.keys(KNOWN), ...boxes().map((b) => b.value), ...s.relays]);
+  $("list").replaceChildren(...[...urls].map((u) => row(u, s.relays.includes(u))));
+  $("target").hidden = !s.target;
+  $("target").textContent = "過去の投稿は、全体で" + s.target.toLocaleString("ja-JP") + "件になるまで遡ります。";
+  $("save").disabled = false;
+}
+
+// ログインが切れると、umbrelOSはログイン画面へ転送する。
+async function call(options) {
+  let r;
+  try {
+    r = await fetch("relays", { redirect: "manual", ...options });
+  } catch {
+    throw new Error("nomiに接続できません。起動しているか確認してください。");
+  }
+  if (r.type === "opaqueredirect") throw new Error("Umbrelのログインが切れています。ページを開き直して、ログインしてください。");
+  if (!r.ok) throw new Error((await r.text()).trim() || "うまくいきませんでした。");
+  return r.json();
+}
+
+function add() {
+  let text = $("url").value.trim();
+  if (!text) return true;
+  if (!/^[a-z]+:\/\//i.test(text)) text = "wss://" + text;
+  let u;
+  try { u = new URL(text); } catch { /* 下で伝える */ }
+  if (!u || !/^wss?:$/.test(u.protocol) || !u.hostname) {
+    say("リレーのURLとして読めません。例: wss://relay.example.com", true);
+    return false;
+  }
+  const url = u.href.replace(/\/$/, "");
+  const found = boxes().find((b) => b.value === url);
+  if (found) found.checked = true;
+  else $("list").append(row(url, true));
+  $("url").value = "";
+  say("一覧に足しました。保存すると取り込みを始めます。");
+  return true;
+}
+
+$("add").onclick = add;
+$("url").onkeydown = (ev) => {
+  if (ev.key !== "Enter" || ev.isComposing) return;
+  ev.preventDefault();
+  add();
+};
+$("form").onsubmit = async (ev) => {
+  ev.preventDefault();
+  if (!add()) return;
+  const relays = boxes().filter((b) => b.checked).map((b) => b.value);
+  $("save").disabled = true;
+  say("保存しています…");
+  try {
+    show(await call({ method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ relays }) }));
+    say(relays.length ? "保存しました。選んだ" + relays.length + "個のリレーから取り込みます。" : "保存しました。1つも選んでいないので、取り込みを止めました。");
+  } catch (err) {
+    say(err.message, true);
+    $("save").disabled = false;
+  }
+};
+
+call().then(show, (err) => say(err.message, true));

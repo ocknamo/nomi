@@ -4,7 +4,7 @@ storage:
   dataRoot: data
 category: social
 name: nomi
-version: "0.1.1"
+version: "0.1.2"
 tagline: Nostrの投稿を手元で全文検索
 description: >-
   Nostrの通常投稿(kind 1)をリレーから集め、このUmbrelの中だけで全文検索できるようにします。
@@ -13,8 +13,12 @@ description: >-
   アプリを開くと検索画面が出ます。Nostrクライアントからは、検索リレー(NIP-50)として ws://umbrel.local:7777 を登録して使えます。
 
 
-  ログインなしで開けるため、同じLANにいる人は誰でも検索できます。投稿の書き込みは受け付けません。
-releaseNotes: ""
+  ログインなしで開けるため、同じLANにいる人は誰でも検索できます。投稿の書き込みは受け付けません。取り込むリレーの変更には、Umbrelのログインが必要です。
+releaseNotes: >-
+  取り込むリレーを画面から選べるようになりました。件数と取り込みの状態は、開いている間、自動で更新されます。
+
+
+  リレーへの負担を減らしました。接続は1つのリレーに1本だけ張り、過去の投稿は休みながらゆっくり集めます。
 developer: ocknamo
 website: https://github.com/ocknamo/nomi
 dependencies: []

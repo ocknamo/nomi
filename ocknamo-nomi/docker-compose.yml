@@ -5,11 +5,13 @@ services:
     environment:
       APP_HOST: ocknamo-nomi_server_1
       APP_PORT: 7777
-      # NostrクライアントはumbrelOSにログインできないため、LAN内には認証なしで公開する。
-      PROXY_AUTH_ADD: "false"
+      # NostrクライアントはumbrelOSにログインできないため、検索はLAN内に認証なしで公開する。
+      # 設定の変更だけは、umbrelOSのログインを求める。
+      PROXY_AUTH_WHITELIST: "*"
+      PROXY_AUTH_BLACKLIST: "/settings,/settings/*"
 
   server:
-    image: ghcr.io/ocknamo/nomi:0.1.1
+    image: ghcr.io/ocknamo/nomi:0.1.2
     user: "1000:1000"
     restart: on-failure
     # 受け取り済みの投稿を保存し終えてから止まるようにする。

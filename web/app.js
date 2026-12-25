@@ -226,11 +226,14 @@ async function run() {
   if (st.by) $("by").textContent = short(npub(st.by)) + " の投稿だけ ×";
   document.title = st.q ? st.q + " - nomi" : "nomi";
   $("help").hidden = !!st.q;
+  // トップの件数は更新し続けるため、読み上げは検索結果のときだけにする。
+  $("status").setAttribute("aria-live", st.q ? "polite" : "off");
   $("more").hidden = true;
   const list = $("results");
   if (!st.q) {
     list.replaceChildren();
     list.classList.remove("busy");
+    say("");
     loadStats();
     return;
   }
@@ -271,27 +274,40 @@ function lag(sec) {
   return sec < 7200 ? Math.round(sec / 60) + "分" : sec < 172800 ? Math.round(sec / 3600) + "時間" : Math.round(sec / 86400) + "日";
 }
 
+function range(x, now) {
+  if (!x.enabled) return "取り込み対象から外しています";
+  if (x.error) return "つながりません(自動でやり直します)";
+  if (!x.to) return "つないでいます";
+  const late = lag(now - x.to);
+  return day.format(x.from * 1000) + " 〜 " + day.format(x.to * 1000) + (late ? "(" + late + "前から止まっています)" : "");
+}
+
+let misses = 0;
+
 async function loadStats() {
-  say("");
   try {
     const r = await fetch("stats");
     if (!r.ok) throw new Error(r.status);
     const s = await r.json();
     if (read().q) return;
+    misses = 0;
     if (s.rebuilding >= 0) say("保存した投稿から索引を作り直しています(" + count(s.rebuilding) + "まで完了)。終わるまで、見つからない投稿があります。", true);
     else say(s.notes ? count(s.notes) + "の投稿を検索できます" : "まだ検索できる投稿がありません。取り込みが進むと増えていきます。");
-    $("range").hidden = !s.relays.length;
-    $("relays").replaceChildren(...s.relays.map((x) => {
-      const late = lag(s.now - x.to);
-      return el("li", {},
-        el("span", { textContent: x.url.replace(/^wss?:\/\//, "") }),
-        el("span", { textContent: day.format(x.from * 1000) + " 〜 " + day.format(x.to * 1000) + (late ? "(" + late + "前から止まっています)" : "") }));
-    }));
+    $("range").hidden = false;
+    $("relays").replaceChildren(...s.relays.map((x) => el("li", {},
+      el("span", { textContent: x.url.replace(/^wss?:\/\//, "") }),
+      el("span", { textContent: range(x, s.now), title: x.error || "" }))));
     $("free").textContent = "ディスクの空き " + Math.floor(s.free_bytes / 1e9).toLocaleString("ja-JP") + " GB";
   } catch {
-    if (!read().q) say("状態を取得できません。起動した直後なら、少し待ってから開き直してください。", true);
+    // 一時的な失敗で表示がちらつかないよう、続けて失敗したときだけ伝える。
+    if (!read().q && (++misses > 1 || !$("status").textContent)) say("状態を取得できません。起動した直後なら、このまま少しお待ちください。", true);
   }
 }
+
+// トップを開いている間は、値だけを更新し続ける。
+const refresh = () => { if (!read().q && !document.hidden) loadStats(); };
+setInterval(refresh, 10000);
+document.addEventListener("visibilitychange", refresh);
 
 $("form").onsubmit = (ev) => {
   ev.preventDefault();
