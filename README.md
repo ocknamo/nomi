@@ -3,11 +3,13 @@
 Umbrel Home 1台で動かす、Nostrのkind 1(通常投稿)専用の全文検索。[Quickwit](https://github.com/quickwit-oss/quickwit) 0.9.3を使い、[NIP-50](https://github.com/nostr-protocol/nips/blob/master/50.md)の検索リレーとして公開する。現在はPoC。
 
 ```
-Nostrリレー ─→ nomi(取り込み) ─┬→ 正本 zstd圧縮JSONL ──(reindex)─┐
-                                ├→ Quickwit(BM25) ←──────────────┘
+Nostrリレー ─→ nomi(取り込み) ─┬→ 元データ zstd圧縮JSONL ─(reindex)─┐
+                                ├→ Quickwit(BM25) ←─────────────────┘
                                 └→ Pebble 既読ID、削除、チェックポイント
 Nostrクライアント ←NIP-50→ nomi(Adapter) ←── Quickwit、Pebble
 ```
+
+元データは、受け取った投稿をそのままの形で保存したファイル。索引はここから作り直せる。
 
 取り込みとAdapterは1つのプロセスで動く。Pebbleは同時に1プロセスからしか開けないため。
 
@@ -39,7 +41,7 @@ nak req -k 1 --search ビットコイン ws://localhost:7777 </dev/null
 docker compose stop nomi
 docker compose run --rm nomi backfill -count 1000000   # リレーから遡り、kind 1をこの件数だけ追加する。中断しても続きから再開
 docker compose run --rm -T nomi import < events.jsonl  # nosdumpなどのJSONL
-docker compose run --rm nomi reindex                   # 正本から索引を作り直す(-kv でPebbleも復元)
+docker compose run --rm nomi reindex                   # 元データから索引を作り直す(-kv でPebbleも復元)
 docker compose run --rm nomi status                    # 件数と、リレーごとの取得済み期間
 docker compose run --rm nomi purge                     # 削除済みの投稿をQuickwitから消す(serve中は1日1回、自動で行う)
 docker compose start nomi

@@ -162,7 +162,7 @@ func TestIngest(t *testing.T) {
 		t.Errorf("checkpoint = %d %v", at, ok)
 	}
 
-	// 最後のフレーム(del)の途中で切れたファイルがあっても、残りの正本は読める。
+	// 最後のフレーム(del)の途中で切れたファイルがあっても、残りの元データは読める。
 	raw.Close()
 	files, _ := filepath.Glob(filepath.Join(dir, "raw", "*"))
 	b, _ := os.ReadFile(files[0])
@@ -204,7 +204,7 @@ func TestReindex(t *testing.T) {
 		}
 	}
 	raw.Close()
-	// Pebbleが空でも、正本だけから索引と記録を復元できる。
+	// Pebbleが空でも、元データだけから索引と記録を復元できる。
 	if err := reindex(ctx, dir, idx, true); err != nil {
 		t.Fatal(err)
 	}

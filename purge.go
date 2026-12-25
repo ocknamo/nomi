@@ -56,7 +56,7 @@ func purgeDaily(ctx context.Context, kv *KV, idx *Index) {
 	}
 }
 
-// restoreDeletions は、正本のkind 5から削除の記録(とkind 5自身の既読ID)を復元する。
+// restoreDeletions は、元データのkind 5から削除の記録(とkind 5自身の既読ID)を復元する。
 func restoreDeletions(data string, kv *KV) error {
 	var batch []*Event
 	flush := func() error {

@@ -88,7 +88,7 @@ func bench(ctx context.Context, x *Index, queryFile string, repeat int) error {
 	return pass(repeat, "2巡目以降")
 }
 
-// eval は正本の全件走査(ContainsAll)を正解として、各方式を評価する。
+// eval は元データの全件走査(ContainsAll)を正解として、各方式を評価する。
 func eval(ctx context.Context, data string, kv *KV, base, queryFile string, tokenizers []string) error {
 	qs, err := readQueries(queryFile)
 	if err != nil {
@@ -98,7 +98,7 @@ func eval(ctx context.Context, data string, kv *KV, base, queryFile string, toke
 	if err != nil {
 		return err
 	}
-	fmt.Printf("正本のkind 1: %d件、検索語: %d件\n", docs, len(qs))
+	fmt.Printf("元データのkind 1: %d件、検索語: %d件\n", docs, len(qs))
 	fmt.Println("\n| 方式 | ヒットした検索語 | 平均再現率 | 平均適合率(索引のみ) | Adapterの平均件数(最大20) | 索引容量 | 1件あたり | p50 | p95 | 初回の最大 |")
 	fmt.Println("| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |")
 
@@ -113,7 +113,7 @@ func eval(ctx context.Context, data string, kv *KV, base, queryFile string, toke
 			return err
 		}
 		if st.Docs != int64(docs) {
-			return fmt.Errorf("%sの公開済み件数は%d件で、正本と一致しない(索引の確定を待つか、reindexする)", x.ID(), st.Docs)
+			return fmt.Errorf("%sの公開済み件数は%d件で、元データと一致しない(索引の確定を待つか、reindexする)", x.ID(), st.Docs)
 		}
 		ss, lat, err := evalIndex(ctx, x, qs)
 		if err != nil {
@@ -222,7 +222,7 @@ func evalIndex(ctx context.Context, x *Index, qs []*evalQuery) ([]evalScore, []t
 	return out, lat, nil
 }
 
-// findTruth は正本を並列に走査して各検索語の正解を集め、kind 1の件数を返す。
+// findTruth は元データを並列に走査して各検索語の正解を集め、kind 1の件数を返す。
 func findTruth(data string, kv *KV, qs []*evalQuery) (int, error) {
 	var mu sync.Mutex
 	var wg sync.WaitGroup

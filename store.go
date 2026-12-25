@@ -171,7 +171,7 @@ func (quietLogger) Fatalf(f string, a ...any) { panic(fmt.Sprintf("pebble: "+f, 
 
 const rawSegmentBytes = 256 << 20
 
-// RawWriter は正本となるzstd圧縮JSONLへの追記。バッチごとに独立したフレームを書くため、
+// RawWriter は元データとなるzstd圧縮JSONLへの追記。バッチごとに独立したフレームを書くため、
 // 書き込み途中で停止しても、失われるのは最後のフレームだけで済む。
 type RawWriter struct {
 	dir string
@@ -227,7 +227,7 @@ func (w *RawWriter) Close() error {
 	return err
 }
 
-// ReadRaw は正本の全行を古いファイルから順に渡す。
+// ReadRaw は元データの全行を古いファイルから順に渡す。
 func ReadRaw(dataDir string, fn func(line []byte) error) error {
 	files, err := filepath.Glob(filepath.Join(dataDir, "raw", "*.jsonl.zst"))
 	if err != nil {

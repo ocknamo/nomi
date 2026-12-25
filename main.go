@@ -23,11 +23,11 @@ const usage = `usage: nomi <command> [flags]
   serve                    NIP-50リレーを起動し、NOMI_RELAYSを購読して取り込み続ける
   backfill [-count N]      NOMI_RELAYSから過去に遡り、kind 1をN件取り込む(中断しても続きから再開)
   import [file.jsonl]      JSONL(nosdumpの出力など)を取り込む。省略時は標準入力
-  reindex [-kv]            正本からインデックスを作り直す。-kvで既読IDと削除の記録も復元
+  reindex [-kv]            元データからインデックスを作り直す。-kvで既読IDと削除の記録も復元
   status                   収録範囲(リレーごとの期間)と件数を表示する
   purge                    削除済みの投稿をQuickwitから消す(serve中は1日1回、自動で行う)
   eval [-queries file] [-tokenizers a,b]
-                           各方式の検索結果を、正本の全件走査と比べて評価する
+                           各方式の検索結果を、元データの全件走査と比べて評価する
   bench [-queries file]    検索の速度だけを測る(serveやbackfillの実行中も使える)
 
 環境変数:
@@ -258,7 +258,7 @@ func reindex(ctx context.Context, data string, idx *Index, restoreKV bool) error
 	if err := idx.Recreate(ctx); err != nil {
 		return err
 	}
-	// 停止のタイミングによっては正本にも重複が入るため、ここで除く。
+	// 停止のタイミングによっては元データにも重複が入るため、ここで除く。
 	seen := map[uint64]struct{}{}
 	var batch []*Event
 	flush := func() error {
