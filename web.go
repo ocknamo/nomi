@@ -24,6 +24,7 @@ type webStats struct {
 	Rebuilding int64        `json:"rebuilding"` // 作り直しで済んだ件数。動いていなければ-1
 	FreeBytes  uint64       `json:"free_bytes"`
 	Now        int64        `json:"now"`
+	Target     int64        `json:"target"`
 	Relays     []relayState `json:"relays"`
 }
 
@@ -32,7 +33,7 @@ type webStats struct {
 func NewWeb(relay http.Handler, stats func(context.Context) (webStats, error), c *Collector) http.Handler {
 	files, _ := fs.Sub(webFiles, "web")
 	static := http.FileServerFS(files)
-	selection := http.NewCrossOriginProtection().Handler(relaySettings(c))
+	config := http.NewCrossOriginProtection().Handler(configAPI(c))
 	cached := cacheStats(stats, 5*time.Second)
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if strings.EqualFold(r.Header.Get("Upgrade"), "websocket") || strings.Contains(r.Header.Get("Accept"), "application/nostr+json") {
@@ -46,8 +47,8 @@ func NewWeb(relay http.Handler, stats func(context.Context) (webStats, error), c
 		h.Set("Cache-Control", "no-cache")
 		switch r.URL.Path {
 		case "/stats":
-		case "/settings/relays":
-			selection.ServeHTTP(w, r)
+		case "/settings/config":
+			config.ServeHTTP(w, r)
 			return
 		default:
 			static.ServeHTTP(w, r)
@@ -64,8 +65,8 @@ func NewWeb(relay http.Handler, stats func(context.Context) (webStats, error), c
 	})
 }
 
-// relaySettings は、取り込むリレーの選択を返し、書き換える。
-func relaySettings(c *Collector) http.Handler {
+// configAPI は設定を返し、書き換える。
+func configAPI(c *Collector) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.Method {
 		case http.MethodGet:
@@ -75,24 +76,24 @@ func relaySettings(c *Collector) http.Handler {
 				http.Error(w, "読み取れない内容です", http.StatusBadRequest)
 				return
 			}
-			urls, err := checkRelays(s.Relays)
+			s, err := s.check()
 			if err != nil {
 				http.Error(w, err.Error(), http.StatusBadRequest)
 				return
 			}
-			if err := c.SetRelays(urls); err != nil {
+			if err := c.Save(s); err != nil {
 				log.Printf("settings: %v", err)
 				http.Error(w, "保存できませんでした", http.StatusInternalServerError)
 				return
 			}
-			log.Printf("settings: relays = %s", strings.Join(urls, " "))
+			log.Printf("settings: target = %d, relays = %s", s.Target, strings.Join(s.Relays, " "))
 		default:
 			w.Header().Set("Allow", "GET, PUT")
 			http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
 			return
 		}
 		w.Header().Set("Content-Type", "application/json")
-		_ = json.NewEncoder(w).Encode(map[string]any{"relays": c.Relays(), "target": c.Target})
+		_ = json.NewEncoder(w).Encode(c.Settings())
 	})
 }
 
@@ -129,6 +130,6 @@ func statsOf(data string, idx *Index, c *Collector) func(context.Context) (webSt
 			return webStats{}, err
 		}
 		free, err := freeBytes(data)
-		return webStats{st.Docs, rebuilt.Load(), free, time.Now().Unix(), relays}, err
+		return webStats{st.Docs, rebuilt.Load(), free, time.Now().Unix(), c.Settings().Target, relays}, err
 	}
 }

@@ -1,4 +1,4 @@
-// 取り込むリレーの選択。保存すると、nomiがその場でつなぎ替える。
+// 取り込みの設定。保存すると、nomiがその場で切り替える。
 const $ = (id) => document.getElementById(id);
 
 // 2026年12月に調べた結果(eval/sources.md)。過去分の多さと偏りがわかるようにする。
@@ -13,6 +13,22 @@ const KNOWN = {
   "wss://nos.lol": "最近の投稿が中心",
   "wss://relay.primal.net": "直近の投稿だけが多い",
 };
+
+// 1件あたり約0.8KBと、索引をまとめ直す作業用に最大10GB(eval/phase2.md)。
+const TARGETS = [
+  [0, "集めない(新着だけ)"],
+  [1e6, "100万件(約1GB)"],
+  [1e7, "1,000万件(約8GB)"],
+  [5e7, "5,000万件(約40GB)"],
+  [1e8, "1億件(約80GB)"],
+  [2e8, "2億件(約160GB)"],
+];
+
+function showTarget(now) {
+  const list = TARGETS.some(([n]) => n === now) ? TARGETS : [...TARGETS, [now, now.toLocaleString("ja-JP") + "件"]].sort((a, b) => a[0] - b[0]);
+  $("target").replaceChildren(...list.map(([n, text]) => new Option(text, n, n === now, n === now)));
+  $("target").disabled = false;
+}
 
 function say(text, error = false) {
   $("status").textContent = text;
@@ -37,8 +53,7 @@ const boxes = () => [...$("list").querySelectorAll("input")];
 function show(s) {
   const urls = new Set([...Object.keys(KNOWN), ...boxes().map((b) => b.value), ...s.relays]);
   $("list").replaceChildren(...[...urls].map((u) => row(u, s.relays.includes(u))));
-  $("target").hidden = !s.target;
-  $("target").textContent = "過去の投稿は、全体で" + s.target.toLocaleString("ja-JP") + "件になるまで遡ります。";
+  showTarget(s.target);
   $("save").disabled = false;
 }
 
@@ -46,7 +61,7 @@ function show(s) {
 async function call(options) {
   let r;
   try {
-    r = await fetch("relays", { redirect: "manual", ...options });
+    r = await fetch("config", { redirect: "manual", ...options });
   } catch {
     throw new Error("nomiに接続できません。起動しているか確認してください。");
   }
@@ -70,7 +85,7 @@ function add() {
   if (found) found.checked = true;
   else $("list").append(row(url, true));
   $("url").value = "";
-  say("一覧に足しました。保存すると取り込みを始めます。");
+  say("一覧に足しました。保存すると集め始めます。");
   return true;
 }
 
@@ -87,8 +102,8 @@ $("form").onsubmit = async (ev) => {
   $("save").disabled = true;
   say("保存しています…");
   try {
-    show(await call({ method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ relays }) }));
-    say(relays.length ? "保存しました。選んだ" + relays.length + "個のリレーから取り込みます。" : "保存しました。1つも選んでいないので、取り込みを止めました。");
+    show(await call({ method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ relays, target: Number($("target").value) }) }));
+    say(relays.length ? "保存しました。選んだ" + relays.length + "個のリレーから集めます。" : "保存しました。リレーを1つも選んでいないので、新着も含めて集めるのを止めました。");
   } catch (err) {
     say(err.message, true);
     $("save").disabled = false;

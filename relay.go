@@ -172,73 +172,41 @@ func (c *relayConn) wait(ctx context.Context, s *subscription) error {
 	}
 }
 
-// cursor は1つのフィルタで過去へ遡る位置。kindが重ならなければ、1回のREQに並べられる。
-type cursor struct {
-	kinds []int
-	tagK  string // 空でなければ、kタグがこの値のものに絞る
-	until int64
-}
-
-func (c *cursor) filter(since int64) map[string]any {
-	f := map[string]any{"kinds": c.kinds, "until": c.until, "limit": pageLimit}
-	if c.tagK != "" {
-		f["#k"] = []string{c.tagK}
-	}
+// page はsinceからuntilまでの新しいほうから1ページ読み、次に読むべきuntilを返す。
+// moreがfalseなら、もう続きはない。
+func (c *relayConn) page(ctx context.Context, kinds []int, since, until int64, out chan<- item) (next int64, more bool, err error) {
+	f := map[string]any{"kinds": kinds, "until": until, "limit": pageLimit}
 	if since > 0 {
 		f["since"] = since
 	}
-	return f
-}
-
-// page は1ページ読んで各cursorを進め、先頭のcursorにまだ続きがありうるかを返す。
-// 途中で失敗したらcursorを進めないため、同じページからやり直せる。
-func (c *relayConn) page(ctx context.Context, since int64, cursors []*cursor, out chan<- item) (more bool, err error) {
-	var filters []any
-	oldest := make([]int64, len(cursors))
-	count := make([]int, len(cursors))
-	for i, cur := range cursors {
-		filters = append(filters, cur.filter(since))
-		oldest[i] = cur.until
-	}
+	oldest, count := until, 0
 	c.pages++
 	id := fmt.Sprintf("p%d", c.pages)
 	s, err := c.open(ctx, id, func(raw json.RawMessage) error {
 		var e struct {
-			Kind      int   `json:"kind"`
 			CreatedAt int64 `json:"created_at"`
 		}
 		if json.Unmarshal(raw, &e) == nil {
-			for i, cur := range cursors {
-				if contains(cur.kinds, e.Kind) {
-					count[i]++
-					oldest[i] = min(oldest[i], e.CreatedAt)
-				}
-			}
+			count++
+			oldest = min(oldest, e.CreatedAt)
 		}
 		return push(ctx, out, item{raw: raw})
-	}, filters...)
+	}, f)
 	if err == nil {
 		err = c.wait(ctx, s)
 	}
 	c.forget(id)
 	if err != nil && !errors.Is(err, errRejected) {
-		return false, err
+		return until, false, err
 	}
 	if cerr := c.send(ctx, "CLOSE", id); cerr != nil || err != nil {
-		return false, errors.Join(cerr, err)
+		return until, false, errors.Join(cerr, err)
 	}
-	for i, cur := range cursors {
-		switch {
-		case count[i] == 0:
-			cur.until = since - 1
-		// 同じ秒のイベントがページをまたぐため、境界の秒は次のページでも取得する。
-		case oldest[i] < cur.until:
-			cur.until = oldest[i]
-		default:
-			cur.until--
-		}
+	// 同じ秒のイベントがページをまたぐため、境界の秒は次のページでも取得する。
+	if oldest == until {
+		oldest--
 	}
-	return count[0] > 0, nil
+	return oldest, count > 0, nil
 }
 
 func push(ctx context.Context, out chan<- item, it item) error {
@@ -262,9 +230,9 @@ type Relay struct {
 
 	failure atomic.Value // つながっていない理由(string)。つながっていれば空
 
-	since    int64     // いまの接続を張った時刻
-	gaps     []span    // 取れていない期間。取得が進むたびにtoが縮む
-	past     []*cursor // 遡っている位置。先頭がkind 1
+	since    int64  // いまの接続を張った時刻
+	gaps     []span // 取れていない期間。取得が進むたびにtoが縮む
+	past     *span  // 遡っている期間
 	pastDone bool
 }
 
@@ -348,9 +316,7 @@ func (r *Relay) begin(ctx context.Context) error {
 				}
 			}
 		}
-		// リレーは削除済みの投稿をすでに除いているため、過去のkind 5の大半は役に立たない。
-		// 別のリレーに残った投稿の分として、kind 1の削除だと明示されたものだけを取得する。
-		r.past = []*cursor{{kinds: []int{1}, until: lo}, {kinds: []int{5}, tagK: "1", until: lo}}
+		r.past = &span{0, lo}
 	}
 	if r.live && (known || r.since > 0) {
 		from := hi
@@ -378,12 +344,7 @@ func (r *Relay) follow(ctx context.Context, c *relayConn) error {
 	r.failure.Store("")
 	log.Printf("%s: subscribed", r.url)
 	for len(r.gaps) > 0 {
-		gap := &r.gaps[0]
-		err := r.pageBack(ctx, c, gap.from, []*cursor{{kinds: []int{1, 5}, until: gap.to}}, func(oldest int64) bool {
-			gap.to = oldest
-			return true
-		})
-		if err != nil {
+		if err := r.pageBack(ctx, c, []int{1, 5}, &r.gaps[0], func() bool { return true }); err != nil {
 			return fmt.Errorf("gap fill: %w", err)
 		}
 		r.gaps = r.gaps[1:]
@@ -420,12 +381,14 @@ func (r *Relay) keepAlive(ctx context.Context, c *relayConn) error {
 func (r *Relay) wantsPast() bool { return !r.pastDone && r.g.Notes.Load() < r.target }
 
 // backfill は取得済み期間の古い端から遡る。
+// 過去のkind 5は取得しない。リレーが削除済みの投稿をすでに除いているため大半は役に立たず、
+// kind 1の削除に絞るタグ検索は、リレーによっては数分かかるほど重い(eval/sources.md)。
 func (r *Relay) backfill(ctx context.Context, c *relayConn) error {
 	if !r.wantsPast() {
 		return nil
 	}
-	err := r.pageBack(ctx, c, 0, r.past, func(oldest int64) bool {
-		if push(ctx, r.g.in, item{cp: &checkpoint{'l', r.url, oldest}}) != nil {
+	err := r.pageBack(ctx, c, []int{1}, r.past, func() bool {
+		if push(ctx, r.g.in, item{cp: &checkpoint{'l', r.url, r.past.to}}) != nil {
 			return false
 		}
 		if free, err := freeBytes(r.g.dir); err == nil && free < minFreeBytes {
@@ -438,7 +401,7 @@ func (r *Relay) backfill(ctx context.Context, c *relayConn) error {
 		return err // 切れただけなら、つなぎ直して続ける
 	}
 	r.pastDone = true
-	if lo := r.past[0].until; lo < 0 {
+	if lo := r.past.to; lo < 0 {
 		log.Printf("%s: backfill reached the oldest note", r.url)
 	} else {
 		log.Printf("%s: backfill stopped at %s", r.url, rfc3339(lo))
@@ -446,26 +409,18 @@ func (r *Relay) backfill(ctx context.Context, c *relayConn) error {
 	return nil
 }
 
-// pageBack はsinceまで新しい順に遡ってイベントを流す。
-// 先頭のcursorを基準に進み、残りは基準より新しい位置にあるときだけ取得する。
-// 1ページ終えるごとにonPageへ基準の到達時刻を渡し、falseが返れば止める。
-func (r *Relay) pageBack(ctx context.Context, c *relayConn, since int64, cursors []*cursor, onPage func(oldest int64) bool) error {
+// pageBack はspの新しいほうから遡ってイベントを流し、進むたびにsp.toを縮める。
+// 1ページ終えるごとにonPageを呼び、falseが返れば止める。
+func (r *Relay) pageBack(ctx context.Context, c *relayConn, kinds []int, sp *span, onPage func() bool) error {
 	retry := rejectedWait
-	lead := cursors[0]
-	for lead.until >= since {
-		active := []*cursor{lead}
-		for _, o := range cursors[1:] {
-			if o.until >= lead.until {
-				active = append(active, o)
-			}
-		}
+	for sp.to >= sp.from {
 		began := time.Now()
-		more, err := c.page(ctx, since, active, r.g.in)
+		next, more, err := c.page(ctx, kinds, sp.from, sp.to, r.g.in)
 		switch {
 		case errors.Is(err, errRejected):
 			// 張り直すとかえって負荷になるため、つないだまま待ってからやり直す。
 			wait := retry.next()
-			log.Printf("%s: %v (retry in %v from %s)", r.url, err, wait, rfc3339(lead.until))
+			log.Printf("%s: %v (retry in %v from %s)", r.url, err, wait, rfc3339(sp.to))
 			if err := sleep(ctx, wait); err != nil {
 				return err
 			}
@@ -474,7 +429,11 @@ func (r *Relay) pageBack(ctx context.Context, c *relayConn, since int64, cursors
 			return err
 		}
 		retry.reset()
-		if !more || !onPage(lead.until) {
+		if !more {
+			next = sp.from - 1
+		}
+		sp.to = next
+		if !more || !onPage() {
 			return nil
 		}
 		if err := sleep(ctx, max(pagePause, time.Since(began))); err != nil {

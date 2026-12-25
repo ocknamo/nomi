@@ -12,8 +12,10 @@ import (
 const (
 	batchEvents = 5000
 	batchBytes  = 8 << 20
-	batchWait   = time.Second
 )
+
+// 試験で短くするため変数にしている。
+var batchWait = time.Second
 
 // checkpoint はリレーごとの取得済み期間の端。edgeは'h'(新しい端)か'l'(古い端)。
 type checkpoint struct {

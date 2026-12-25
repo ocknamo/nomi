@@ -498,7 +498,7 @@ func TestWeb(t *testing.T) {
 		t.Errorf("/none: %d", code)
 	}
 	for range 2 {
-		if _, _, b := get("/stats", "*/*"); strings.TrimSpace(b) != `{"notes":7,"rebuilding":-1,"free_bytes":0,"now":0,"relays":[{"url":"wss://a","from":1,"to":2,"enabled":true}]}` {
+		if _, _, b := get("/stats", "*/*"); strings.TrimSpace(b) != `{"notes":7,"rebuilding":-1,"free_bytes":0,"now":0,"target":0,"relays":[{"url":"wss://a","from":1,"to":2,"enabled":true}]}` {
 			t.Errorf("/stats: %s", b)
 		}
 	}

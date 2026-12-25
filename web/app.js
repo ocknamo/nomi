@@ -297,6 +297,8 @@ async function loadStats() {
     $("relays").replaceChildren(...s.relays.map((x) => el("li", {},
       el("span", { textContent: x.url.replace(/^wss?:\/\//, "") }),
       el("span", { textContent: range(x, s.now), title: x.error || "" }))));
+    $("goal").textContent = !s.relays.some((x) => x.enabled) ? "リレーを選んでいないため、集めるのを止めています。"
+      : s.target > s.notes ? "過去の投稿を、" + count(s.target) + "になるまで集めています。" : "新着の投稿を集めています。";
     $("free").textContent = "ディスクの空き " + Math.floor(s.free_bytes / 1e9).toLocaleString("ja-JP") + " GB";
   } catch {
     // 一時的な失敗で表示がちらつかないよう、続けて失敗したときだけ伝える。

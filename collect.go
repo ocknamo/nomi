@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"log"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -17,14 +18,19 @@ import (
 // 1リレーにつき接続を1本張るため、選べる数を抑える。
 const maxRelays = 20
 
+// 1件あたり約0.8KBなので、これで約400GBになる。
+const maxTarget = 500_000_000
+
 func settingsFile(data string) string { return filepath.Join(data, "settings.json") }
 
+// settings は画面で変えられる設定。
 type settings struct {
 	Relays []string `json:"relays"`
+	Target int64    `json:"target"` // 索引がこの件数になるまで過去へ遡る。0なら遡らない
 }
 
-// loadRelays は画面で選んだリレーを返す。まだ選んでいなければfallbackを使う。
-func loadRelays(data string, fallback []string) ([]string, error) {
+// loadSettings は画面で保存した設定を返す。まだ保存していなければfallbackを使う。
+func loadSettings(data string, fallback settings) (settings, error) {
 	b, err := os.ReadFile(settingsFile(data))
 	if errors.Is(err, fs.ErrNotExist) {
 		return fallback, nil
@@ -34,9 +40,17 @@ func loadRelays(data string, fallback []string) ([]string, error) {
 		err = json.Unmarshal(b, &s)
 	}
 	if err != nil {
-		return nil, fmt.Errorf("%s: %w", settingsFile(data), err)
+		return settings{}, fmt.Errorf("%s: %w", settingsFile(data), err)
 	}
-	return s.Relays, nil
+	return s, nil
+}
+
+func (s settings) check() (settings, error) {
+	if s.Target < 0 || s.Target > maxTarget {
+		return s, fmt.Errorf("集める件数は0から%d億件までです", maxTarget/100_000_000)
+	}
+	urls, err := checkRelays(s.Relays)
+	return settings{urls, s.Target}, err
 }
 
 // checkRelays はURLの書き方を揃え、重複を除く。
@@ -62,16 +76,15 @@ func checkRelays(urls []string) ([]string, error) {
 	return out, nil
 }
 
-// Collector は選ばれたリレーから集め続ける。選び直すと、その場でつなぎ替える。
+// Collector は選ばれたリレーから集め続ける。設定を変えると、その場で切り替える。
 type Collector struct {
-	g      *Ingestor
-	data   string
-	Target int64 // 索引がこの件数になるまで過去へ遡る
+	g    *Ingestor
+	data string
 
 	mu   sync.Mutex
-	urls []string
+	set  settings
 	ctx  context.Context // Startするまでと、Stopした後はnil
-	left int64
+	base int64           // Startしたときの件数
 	jobs map[string]*job
 }
 
@@ -80,16 +93,17 @@ type job struct {
 	stop  func() // 終わるまで待つ
 }
 
-func NewCollector(g *Ingestor, data string, fallback []string, target int64) (*Collector, error) {
-	urls, err := loadRelays(data, fallback)
-	return &Collector{g: g, data: data, Target: target, urls: urls, jobs: map[string]*job{}}, err
+func NewCollector(g *Ingestor, data string, fallback settings) (*Collector, error) {
+	set, err := loadSettings(data, fallback)
+	return &Collector{g: g, data: data, set: set, jobs: map[string]*job{}}, err
 }
 
-// Start は集め始める。leftは、目標の件数までの残り。
-func (c *Collector) Start(ctx context.Context, left int64) {
+// Start は集め始める。haveは、いま索引にある件数。
+func (c *Collector) Start(ctx context.Context, have int64) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	c.ctx, c.left = ctx, left
+	c.ctx, c.base = ctx, have
+	log.Printf("collect: %d件あり、%d件になるまで過去へ遡る", have, c.set.Target)
 	c.apply()
 }
 
@@ -97,19 +111,19 @@ func (c *Collector) Start(ctx context.Context, left int64) {
 func (c *Collector) Stop() {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	c.ctx, c.urls = nil, nil
-	c.apply()
+	c.ctx = nil
+	c.stopExcept(nil)
 }
 
-func (c *Collector) Relays() []string {
+func (c *Collector) Settings() settings {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	return slices.Clone(c.urls)
+	return c.set
 }
 
-// SetRelays は選択を保存してから切り替える。外したリレーの投稿と取得済みの期間は残す。
-func (c *Collector) SetRelays(urls []string) error {
-	b, err := json.Marshal(settings{urls})
+// Save は設定を保存してから切り替える。外したリレーの投稿と取得済みの期間は残す。
+func (c *Collector) Save(set settings) error {
+	b, err := json.Marshal(set)
 	if err != nil {
 		return err
 	}
@@ -118,27 +132,35 @@ func (c *Collector) SetRelays(urls []string) error {
 	if err := writeFileAtomic(settingsFile(c.data), b); err != nil {
 		return err
 	}
-	c.urls = urls
+	keep := set.Relays
+	if set.Target != c.set.Target {
+		keep = nil // 件数は接続の途中で変えられないため、つなぎ直す
+	}
+	c.set = set
+	c.stopExcept(keep)
 	c.apply()
 	return nil
 }
 
-func (c *Collector) apply() {
+func (c *Collector) stopExcept(keep []string) {
 	for url, j := range c.jobs {
-		if !slices.Contains(c.urls, url) {
+		if !slices.Contains(keep, url) {
 			j.stop()
 			delete(c.jobs, url)
 		}
 	}
+}
+
+func (c *Collector) apply() {
 	if c.ctx == nil {
 		return
 	}
-	for _, url := range c.urls {
+	for _, url := range c.set.Relays {
 		if c.jobs[url] != nil {
 			continue
 		}
 		ctx, cancel := context.WithCancel(c.ctx)
-		r, done := &Relay{g: c.g, url: url, live: true, target: c.left}, make(chan struct{})
+		r, done := &Relay{g: c.g, url: url, live: true, target: max(c.set.Target-c.base, 0)}, make(chan struct{})
 		go func() {
 			defer close(done)
 			r.Run(ctx)
@@ -163,7 +185,7 @@ func (c *Collector) States() ([]relayState, error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	out := []relayState{}
-	for _, url := range c.urls {
+	for _, url := range c.set.Relays {
 		s := relayState{progress: progress{URL: url}, Enabled: true}
 		if j := c.jobs[url]; j != nil {
 			s.Error, _ = j.relay.failure.Load().(string)

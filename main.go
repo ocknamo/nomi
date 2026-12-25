@@ -36,7 +36,7 @@ const usage = `usage: nomi <command> [flags]
   NOMI_TOKENIZER  bigram か unicode_segmenter(既定 bigram)
   NOMI_LISTEN     待ち受けアドレス(既定 127.0.0.1:7777)
   NOMI_RELAYS     取得元リレーのURL(カンマ区切り)。画面で選ぶと、そちらを優先する
-  NOMI_BACKFILL   serve中に、索引がこの件数になるまで過去に遡って取り込む(既定 0 = 遡らない)
+  NOMI_BACKFILL   serve中に、索引がこの件数になるまで過去に遡って取り込む(既定 0 = 遡らない)。画面で選ぶと、そちらを優先する
 `
 
 func env(k, def string) string {
@@ -76,18 +76,18 @@ func run(ctx context.Context, cmd string, args []string, data string, idx *Index
 	case "backfill":
 		count := fs.Int64("count", 1_000_000, "保存するkind 1の件数")
 		_ = fs.Parse(args)
-		urls, err := loadRelays(data, relays())
+		set, err := loadSettings(data, settings{Relays: relays()})
 		if err != nil {
 			return err
 		}
-		if len(urls) == 0 {
+		if len(set.Relays) == 0 {
 			return errors.New("NOMI_RELAYSを設定するか、画面でリレーを選んでください")
 		}
 		return ingest(ctx, data, idx, func(ctx context.Context, g *Ingestor, repair func(context.Context) (int64, error)) error {
 			if _, err := repair(ctx); err != nil {
 				return err
 			}
-			backfillAll(ctx, g, urls, *count)
+			backfillAll(ctx, g, set.Relays, *count)
 			return nil
 		})
 	case "import":
@@ -226,7 +226,7 @@ func serve(ctx context.Context, data string, idx *Index) error {
 		return fmt.Errorf("NOMI_BACKFILL: %w", err)
 	}
 	return ingest(ctx, data, idx, func(ctx context.Context, g *Ingestor, repair func(context.Context) (int64, error)) error {
-		col, err := NewCollector(g, data, relays(), target)
+		col, err := NewCollector(g, data, settings{relays(), target})
 		if err != nil {
 			return err
 		}
@@ -257,13 +257,8 @@ func serve(ctx context.Context, data string, idx *Index) error {
 		var wg sync.WaitGroup
 		wg.Go(func() { keepProgress(ctx, data, g.kv, progressEvery) })
 		wg.Go(func() { purgeDaily(ctx, g.kv, idx) })
-		// 再起動のたびに遡り続けないよう、索引の件数を目標にする。
 		// 作り直した直後は、索引の件数にまだ表れていない分がある。
-		left := max(target-max(st.Docs, restored), 0)
-		if left > 0 {
-			log.Printf("backfill: %d件まであと%d件", target, left)
-		}
-		col.Start(ctx, left)
+		col.Start(ctx, max(st.Docs, restored))
 		<-ctx.Done()
 		col.Stop()
 		wg.Wait()

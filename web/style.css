@@ -32,7 +32,9 @@ select { height: 44px; margin-left: 4px; padding: 0 8px; border: 1.5px solid var
 #status.err { color: var(--ink); font-weight: 700; font-size: 16px; }
 #help p { margin: 0 0 12px; }
 summary { cursor: pointer; padding-block: 8px; }
-#free { font-size: 14px; border-top: 1px solid var(--rule); padding-top: 8px; }
+#goal { font-size: 14px; border-top: 1px solid var(--rule); padding-top: 8px; }
+#help #goal { margin-bottom: 0; }
+#free { font-size: 14px; }
 #relays { margin: 0; padding: 0; list-style: none; font-size: 14px; }
 #relays li { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 0 16px; padding-block: 8px; border-top: 1px solid var(--rule); }
 main { padding-bottom: 64px; }
@@ -51,7 +53,11 @@ mark { background: var(--hit); color: inherit; padding-inline: 1px; }
 /* 設定 */
 h2 { font-size: 20px; line-height: 1.3; margin: 0; }
 .settings { padding-top: 18px; }
-#list { list-style: none; margin: 8px 0 20px; padding: 0; border-bottom: 1px solid var(--rule); }
+h3 { font-size: 16px; line-height: 1.5; margin: 0 0 6px; }
+.note { margin: 6px 0 24px; font-size: 14px; color: var(--soft); }
+#target { width: 100%; height: 48px; margin: 0; }
+#relays + .note { margin-top: 0; margin-bottom: 12px; }
+#list { list-style: none; margin: 0 0 20px; padding: 0; border-bottom: 1px solid var(--rule); }
 #list label { display: flex; gap: 14px; align-items: flex-start; padding-block: 12px; border-top: 1px solid var(--rule); cursor: pointer; }
 #list input { flex: none; width: 24px; height: 24px; margin: 2px 0 0; accent-color: var(--key); }
 #list b { display: block; line-height: 1.5; overflow-wrap: anywhere; }

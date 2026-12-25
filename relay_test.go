@@ -150,16 +150,12 @@ func TestBackfill(t *testing.T) {
 	now := time.Now().Unix()
 	relay := &fakeRelay{cap: 4, dropAt: map[int]bool{4: true}, rejectAt: map[int]bool{2: true, 6: true, 7: true}}
 	target := strings.Repeat("a", 64)
-	var wantNotes, wantDels int
+	wantNotes := 0
 	for i := range 20 {
 		at := now - 100 - int64(i/3)*10 // 3件ずつ同じ秒
 		relay.events = append(relay.events, signedAt(t, at, 1, fmt.Sprint("投稿", i)))
 		wantNotes++
-		if i%4 == 0 {
-			relay.events = append(relay.events, signedAt(t, at, 5, fmt.Sprint(i), nostr.Tag{"e", target}, nostr.Tag{"k", "1"}))
-			wantDels++
-		}
-		relay.events = append(relay.events, signedAt(t, at, 5, fmt.Sprint(i), nostr.Tag{"e", target}, nostr.Tag{"k", "30000"}))
+		relay.events = append(relay.events, signedAt(t, at, 5, fmt.Sprint(i), nostr.Tag{"e", target}, nostr.Tag{"k", "1"})) // 過去の分は取得しない
 	}
 	sort.SliceStable(relay.events, func(i, j int) bool { return relay.events[i].CreatedAt > relay.events[j].CreatedAt })
 	rs := httptest.NewServer(relay)
@@ -192,8 +188,8 @@ func TestBackfill(t *testing.T) {
 	}
 	// 途中で接続が切れても、再接続して最後まで取得する。
 	notes, stored := run(1000)
-	if notes != int64(wantNotes) || stored != int64(wantNotes+wantDels) {
-		t.Errorf("notes = %d, stored = %d, want %d and %d", notes, stored, wantNotes, wantNotes+wantDels)
+	if notes != int64(wantNotes) || stored != notes {
+		t.Errorf("notes = %d, stored = %d, want %d", notes, stored, wantNotes)
 	}
 	// 張り直すのは切られたときだけで、断られたときはつないだまま待つ。
 	if relay.conns != 2 {
@@ -331,7 +327,7 @@ func TestRelaySettings(t *testing.T) {
 	g := NewIngestor(kv, raw, idx)
 	ingested := make(chan error, 1)
 	go func() { ingested <- g.Run(context.Background()) }()
-	col, err := NewCollector(g, dir, urls[:1], 1000)
+	col, err := NewCollector(g, dir, settings{urls[:1], 1000})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -339,7 +335,7 @@ func TestRelaySettings(t *testing.T) {
 	defer web.Close()
 	put := func(body, origin string) (int, string) {
 		t.Helper()
-		req, _ := http.NewRequest("PUT", web.URL+"/settings/relays", strings.NewReader(body))
+		req, _ := http.NewRequest("PUT", web.URL+"/settings/config", strings.NewReader(body))
 		req.Header.Set("Origin", origin)
 		res, err := http.DefaultClient.Do(req)
 		if err != nil {
@@ -368,24 +364,24 @@ func TestRelaySettings(t *testing.T) {
 		t.Fatalf("timed out waiting for %s (open=%v notes=%d)", what, open(), g.Notes.Load())
 	}
 
-	col.Start(context.Background(), 1000)
+	col.Start(context.Background(), 0)
 	until("the first relay", func() bool { return g.Notes.Load() == 1 && open() == [2]int{1, 0} })
 
 	// ほかのサイトから書き換えられず、読めないURLは何も変えない。
-	good := fmt.Sprintf(`{"relays":[%q]}`, urls[1])
+	good := fmt.Sprintf(`{"relays":[%q],"target":1000}`, urls[1])
 	if code, _ := put(good, "http://evil.example"); code != 403 {
 		t.Errorf("cross-origin: %d", code)
 	}
-	for _, bad := range []string{`x`, `{"relays":["https://a"]}`, `{"relays":["wss://"]}`, `{"relays":["wss://u:p@a"]}`, `{"relays":["yabu.me"]}`} {
+	for _, bad := range []string{`x`, `{"relays":["https://a"]}`, `{"relays":["wss://"]}`, `{"relays":["wss://u:p@a"]}`, `{"relays":["yabu.me"]}`, `{"relays":[],"target":-1}`, `{"relays":[],"target":9000000000}`} {
 		if code, _ := put(bad, web.URL); code != 400 {
 			t.Errorf("%s: %d", bad, code)
 		}
 	}
-	if got := col.Relays(); !slices.Equal(got, urls[:1]) {
+	if got := col.Settings().Relays; !slices.Equal(got, urls[:1]) {
 		t.Errorf("relays = %v", got)
 	}
 
-	code, body := put(fmt.Sprintf(`{"relays":[%q,%q]}`, urls[1]+"/", urls[1]), web.URL)
+	code, body := put(fmt.Sprintf(`{"relays":[%q,%q],"target":1000}`, urls[1]+"/", urls[1]), web.URL)
 	if want := fmt.Sprintf(`{"relays":[%q],"target":1000}`, urls[1]); code != 200 || body != want {
 		t.Errorf("put: %d %s, want %s", code, body, want)
 	}
@@ -396,12 +392,12 @@ func TestRelaySettings(t *testing.T) {
 		t.Errorf("states = %+v (%v)", st, err)
 	}
 	// 1つも選ばなければ、取り込みを止める。
-	if code, _ := put(`{"relays":[]}`, web.URL); code != 200 {
+	if code, _ := put(`{"relays":[],"target":1000}`, web.URL); code != 200 {
 		t.Errorf("empty: %d", code)
 	}
 	until("the pause", func() bool { return open() == [2]int{} })
-	if got, err := loadRelays(dir, urls[:]); err != nil || len(got) != 0 {
-		t.Errorf("saved relays = %v (%v)", got, err)
+	if got, err := loadSettings(dir, settings{Relays: urls[:]}); err != nil || len(got.Relays) != 0 || got.Target != 1000 {
+		t.Errorf("saved settings = %+v (%v)", got, err)
 	}
 	put(good, web.URL)
 	until("the restart", func() bool { return open() == [2]int{0, 1} })
@@ -416,5 +412,74 @@ func TestRelaySettings(t *testing.T) {
 	}
 	if relays[0].conns != 1 || relays[0].maxOpen != 1 || relays[1].maxOpen != 1 {
 		t.Errorf("connections: %d, at most %d and %d at once", relays[0].conns, relays[0].maxOpen, relays[1].maxOpen)
+	}
+}
+
+// 件数を増やすと、止まっていた遡りが続きから始まる。減らしても、集めた投稿は残る。
+func TestTargetSetting(t *testing.T) {
+	fastRetry(t)
+	wait := batchWait
+	defer func() { batchWait = wait }()
+	batchWait, pagePause = 5*time.Millisecond, 50*time.Millisecond
+	now := time.Now().Unix()
+	relay := &fakeRelay{cap: 5}
+	for i := range 40 {
+		relay.events = append(relay.events, signedAt(t, now-100000-int64(i)*10, 1, fmt.Sprint("過去", i)))
+	}
+	rs := httptest.NewServer(relay)
+	defer rs.Close()
+	qs := httptest.NewServer(&fakeQuickwit{})
+	defer qs.Close()
+	idx, _ := NewIndex(qs.URL, Bigram)
+	dir := t.TempDir()
+	kv, err := OpenKV(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer kv.Close()
+	raw, _ := NewRawWriter(dir)
+	defer raw.Close()
+	g := NewIngestor(kv, raw, idx)
+	ingested := make(chan error, 1)
+	go func() { ingested <- g.Run(context.Background()) }()
+	set := settings{[]string{"ws" + strings.TrimPrefix(rs.URL, "http")}, 1010}
+	col, err := NewCollector(g, dir, set)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pages := func() int { relay.mu.Lock(); defer relay.mu.Unlock(); return len(relay.untils) }
+	// settled は、要求が止まるまで待って、集めた件数を返す。
+	settled := func() int64 {
+		for last := -1; last != pages() || last == 0; time.Sleep(400 * time.Millisecond) {
+			last = pages()
+		}
+		return g.Notes.Load()
+	}
+	col.Start(context.Background(), 1000) // すでに1000件ある
+	first := settled()
+	if first < 10 || first >= 40 {
+		t.Errorf("collected %d notes for a target of 10 more", first)
+	}
+	set.Target = 1005
+	if err := col.Save(set); err != nil {
+		t.Fatal(err)
+	}
+	if n := settled(); n != first {
+		t.Errorf("lowering the target collected %d more", n-first)
+	}
+	set.Target = 5000
+	if err := col.Save(set); err != nil {
+		t.Fatal(err)
+	}
+	if n := settled(); n != 40 {
+		t.Errorf("collected %d notes after raising the target, want 40", n)
+	}
+	col.Stop()
+	close(g.in)
+	if err := <-ingested; err != nil {
+		t.Fatal(err)
+	}
+	if !slices.IsSortedFunc(relay.untils, func(a, b int64) int { return cmp.Compare(b, a) }) {
+		t.Errorf("went back to newer pages: %v", relay.untils)
 	}
 }

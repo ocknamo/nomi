@@ -22,8 +22,9 @@ services:
       NOMI_QUICKWIT: http://ocknamo-nomi_quickwit_1:7280
       NOMI_LISTEN: 0.0.0.0:7777
       NOMI_RELAYS: wss://yabu.me,wss://relay.ditto.pub,wss://nostr.data.haus
-      # 目標は2億件。実機で速度と容量を確かめながら、1,000万、5,000万、1億と上げていく。
-      NOMI_BACKFILL: "10000000"
+      # 最初に集める件数。入れた人の数だけリレーに負担がかかるため、控えめにする。
+      # 増やすときは画面で選ぶ。
+      NOMI_BACKFILL: "1000000"
       GOMEMLIMIT: 850MiB
     volumes:
       - ${APP_DATA_DIR}/data/nomi:/data

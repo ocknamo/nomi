@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>取り込むリレー - nomi</title>
+<title>取り込みの設定 - nomi</title>
 <link rel="icon" href="../icon.svg" type="image/svg+xml">
 <link rel="stylesheet" href="../style.css">
 </head>
@@ -11,14 +11,17 @@
 <header>
   <div class="in">
     <h1><a href="../">nomi</a></h1>
-    <h2>取り込むリレー</h2>
+    <h2>取り込みの設定</h2>
   </div>
 </header>
 <main class="in settings">
-  <p>選んだリレーごとに接続を1本だけ張ります。過去の投稿は、リレーに負担をかけないよう1ページごとに休みながら集めます。</p>
-  <p id="target" hidden></p>
   <form id="form">
-    <ul id="list"></ul>
+    <h3><label for="target">過去の投稿を集める件数</label></h3>
+    <select id="target" disabled></select>
+    <p class="note">全体でこの件数になるまで遡ります。リレーの負担を抑えるため、休みながらゆっくり集めます。減らしても、集めた投稿は消えません。</p>
+    <h3 id="relays">集めるリレー</h3>
+    <p class="note">選んだリレーに1本ずつ接続します。外しても、集めた投稿は残ります。</p>
+    <ul id="list" aria-labelledby="relays"></ul>
     <label for="url">一覧にないリレーを足す</label>
     <div class="add">
       <input id="url" type="text" inputmode="url" placeholder="wss://relay.example.com" autocomplete="off" autocapitalize="off" spellcheck="false">
@@ -27,7 +30,6 @@
     <button id="save" disabled>保存する</button>
     <p id="status" role="status"></p>
   </form>
-  <p>外したリレーの投稿も、取り込み済みの分は残ります。選び直すと、外していた間の分から続けて集めます。</p>
   <p><a href="../">検索に戻る</a></p>
 </main>
 <noscript><p class="in">設定にはJavaScriptが必要です。</p></noscript>
