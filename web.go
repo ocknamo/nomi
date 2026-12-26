@@ -6,7 +6,10 @@ import (
 	"encoding/json"
 	"io/fs"
 	"log"
+	"net"
 	"net/http"
+	"os"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -33,7 +36,7 @@ type webStats struct {
 func NewWeb(relay http.Handler, stats func(context.Context) (webStats, error), c *Collector) http.Handler {
 	files, _ := fs.Sub(webFiles, "web")
 	static := http.FileServerFS(files)
-	config := http.NewCrossOriginProtection().Handler(configAPI(c))
+	config := http.NewCrossOriginProtection().Handler(configAPI(c, splitConfigHosts(os.Getenv("NOMI_ALLOWED_HOSTS"))))
 	cached := cacheStats(stats, 5*time.Second)
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if strings.EqualFold(r.Header.Get("Upgrade"), "websocket") || strings.Contains(r.Header.Get("Accept"), "application/nostr+json") {
@@ -65,8 +68,8 @@ func NewWeb(relay http.Handler, stats func(context.Context) (webStats, error), c
 	})
 }
 
-// configAPI は設定を返し、書き換える。
-func configAPI(c *Collector) http.Handler {
+// configAPI は設定を返し、書き換える。allowHosts は設定の書き込みを許すHost。
+func configAPI(c *Collector, allowHosts []string) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		// umbrelOSは /settings/* の変更にログインを課すが、2.1.0未満のapp-proxyは
 		// 復号前の生パスでブラックリストを照合するため、/%73ettings/config のような
@@ -80,6 +83,14 @@ func configAPI(c *Collector) http.Handler {
 		switch r.Method {
 		case http.MethodGet:
 		case http.MethodPut:
+			// CrossOriginProtectionは通常のクロスオリジン書き込みを防ぐが、
+			// DNSリバインディング(攻撃者が持つ公開ホスト名を手元のIPへ向け、
+			// Origin==Hostを成立させる)はすり抜ける。設定変更だけは、手元から
+			// 届くHostに限ることで塞ぐ。読み取り(GET)は制限しない。
+			if !configAllowsHost(r.Host, allowHosts) {
+				http.Error(w, "この接続元からは設定を変更できません", http.StatusForbidden)
+				return
+			}
 			var s settings
 			if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 64<<10)).Decode(&s); err != nil {
 				http.Error(w, "読み取れない内容です", http.StatusBadRequest)
@@ -104,6 +115,41 @@ func configAPI(c *Collector) http.Handler {
 		w.Header().Set("Content-Type", "application/json")
 		_ = json.NewEncoder(w).Encode(c.Settings())
 	})
+}
+
+// splitConfigHosts はNOMI_ALLOWED_HOSTSを、設定変更を許すHostの一覧に分ける。
+func splitConfigHosts(s string) []string {
+	var out []string
+	for _, f := range strings.FieldsFunc(s, func(r rune) bool { return r == ',' || r == ' ' }) {
+		out = append(out, strings.ToLower(f))
+	}
+	return out
+}
+
+// configAllowsHost は、このHostからの設定変更を許すかを返す。公開FQDNを使う
+// DNSリバインディングを防ぐため、手元から届くHost(IPアドレス、localhost、ドットを
+// 含まない単一ラベル名、.local/.ts.net/.onion)と、extraに挙げたHostだけを許す。
+func configAllowsHost(host string, extra []string) bool {
+	h := host
+	if name, _, err := net.SplitHostPort(host); err == nil {
+		h = name
+	}
+	h = strings.ToLower(strings.TrimSuffix(strings.Trim(h, "[]"), "."))
+	if h == "" {
+		return false
+	}
+	if slices.Contains(extra, h) {
+		return true
+	}
+	if net.ParseIP(h) != nil || h == "localhost" || !strings.Contains(h, ".") {
+		return true
+	}
+	for _, suffix := range []string{".local", ".ts.net", ".onion"} {
+		if strings.HasSuffix(h, suffix) {
+			return true
+		}
+	}
+	return false
 }
 
 // cacheStats は、画面が何度開かれてもQuickwitへの問い合わせをttlに1回までにする。

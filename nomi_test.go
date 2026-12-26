@@ -597,3 +597,37 @@ func TestConfigPathEncoding(t *testing.T) {
 		t.Errorf("正規表記で保存されていない: target=%d", got)
 	}
 }
+
+// TestConfigRejectsRebindHost は、設定変更を手元から届くHostに限り、公開FQDN
+// (DNSリバインディングの経路)からの書き込みを拒むことを確かめる。
+func TestConfigRejectsRebindHost(t *testing.T) {
+	c := &Collector{data: t.TempDir(), jobs: map[string]*job{}}
+	srv := httptest.NewServer(NewWeb(NewAdapter(&fakeSearch{}, fakeDel{}), nil, c))
+	defer srv.Close()
+	put := func(host string) int {
+		conn, err := net.Dial("tcp", srv.Listener.Addr().String())
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer conn.Close()
+		body := `{"relays":[],"target":3}`
+		fmt.Fprintf(conn, "PUT /settings/config HTTP/1.1\r\nHost: %s\r\nContent-Type: application/json\r\nContent-Length: %d\r\nConnection: close\r\n\r\n%s", host, len(body), body)
+		line, err := bufio.NewReader(conn).ReadString('\n')
+		if err != nil {
+			t.Fatal(err)
+		}
+		var code int
+		fmt.Sscanf(line, "HTTP/1.1 %d", &code)
+		return code
+	}
+	for _, host := range []string{"umbrel.local", "umbrel.local:7777", "127.0.0.1:7777", "nomi", "box.ts.net"} {
+		if code := put(host); code != 200 {
+			t.Errorf("Host %q = %d, want 200(手元からのアクセス)", host, code)
+		}
+	}
+	for _, host := range []string{"evil.example", "evil.example:7777", "attacker.co.jp"} {
+		if code := put(host); code != 403 {
+			t.Errorf("Host %q = %d, want 403(公開FQDNからの書き込みは拒否)", host, code)
+		}
+	}
+}

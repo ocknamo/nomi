@@ -1,4 +1,6 @@
-manifestVersion: 1
+# 2.1.0未満のapp-proxyは復号前の生パスで認証を判定するため、設定画面の保護を
+# 別表記ですり抜けられる(nomi側でも塞いでいるが、OSごと要求を2.1.0以上にする)。
+manifestVersion: "2.1.0"
 id: ocknamo-nomi
 storage:
   dataRoot: data
