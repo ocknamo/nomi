@@ -5,6 +5,7 @@ import (
 	"context"
 	"fmt"
 	"net"
+	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
@@ -115,14 +116,27 @@ func TestConfigRejectsRebindHost(t *testing.T) {
 		fmt.Sscanf(line, "HTTP/1.1 %d", &code)
 		return code
 	}
-	for _, host := range []string{"umbrel.local", "umbrel.local:7777", "127.0.0.1:7777", "nomi", "box.ts.net"} {
+	for _, host := range []string{"umbrel.local", "umbrel.local:7777", "127.0.0.1:7777", "100.64.0.1:7777", "[fd00::1]:7777", "nomi", "box.ts.net", "umbrel.lan:7777", "umbrel.home.arpa"} {
 		if code := put(host); code != 200 {
 			t.Errorf("Host %q = %d, want 200(手元からのアクセス)", host, code)
 		}
 	}
-	for _, host := range []string{"evil.example", "evil.example:7777", "attacker.co.jp"} {
+	for _, host := range []string{"evil.example", "evil.example:7777", "attacker.co.jp", "umbrel.lan.evil.example", "192.168.0.2.evil.example"} {
 		if code := put(host); code != 403 {
 			t.Errorf("Host %q = %d, want 403(公開FQDNからの書き込みは拒否)", host, code)
+		}
+	}
+	// 検索結果から外したものの一覧は、読むことも許さない。
+	for host, want := range map[string]int{"umbrel.local:7777": 200, "evil.example": 403} {
+		req, _ := http.NewRequest("GET", srv.URL+"/settings/config", nil)
+		req.Host = host
+		res, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		res.Body.Close()
+		if res.StatusCode != want {
+			t.Errorf("GET from %q = %d, want %d", host, res.StatusCode, want)
 		}
 	}
 }

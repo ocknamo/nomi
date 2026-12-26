@@ -81,7 +81,7 @@ func NewWeb(relay http.Handler, stats func(context.Context) (webStats, error), c
 	})
 }
 
-// configAPI は設定を返し、書き換える。allowHosts は設定の書き込みを許すHost。
+// configAPI は設定を返し、書き換える。allowHosts は、手元から届くHostのほかに許すもの。
 func configAPI(c *Collector, allowHosts []string) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		// umbrelOSは /settings/* の変更にログインを課すが、2.1.0未満のapp-proxyは
@@ -93,17 +93,17 @@ func configAPI(c *Collector, allowHosts []string) http.Handler {
 			http.NotFound(w, r)
 			return
 		}
+		// CrossOriginProtectionは通常のクロスオリジン書き込みを防ぐが、
+		// DNSリバインディング(攻撃者が持つ公開ホスト名を手元のIPへ向け、
+		// Origin==Hostを成立させる)はすり抜ける。手元から届くHostに限ることで塞ぐ。
+		// 検索結果から外したものの一覧も含むため、読み取りも同じく制限する。
+		if !configAllowsHost(r.Host, allowHosts) {
+			http.Error(w, "このアドレスからは設定を開けません", http.StatusForbidden)
+			return
+		}
 		switch r.Method {
 		case http.MethodGet:
 		case http.MethodPut:
-			// CrossOriginProtectionは通常のクロスオリジン書き込みを防ぐが、
-			// DNSリバインディング(攻撃者が持つ公開ホスト名を手元のIPへ向け、
-			// Origin==Hostを成立させる)はすり抜ける。設定変更だけは、手元から
-			// 届くHostに限ることで塞ぐ。読み取り(GET)は制限しない。
-			if !configAllowsHost(r.Host, allowHosts) {
-				http.Error(w, "この接続元からは設定を変更できません", http.StatusForbidden)
-				return
-			}
 			var s settings
 			if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 64<<10)).Decode(&s); err != nil {
 				http.Error(w, "読み取れない内容です", http.StatusBadRequest)
@@ -141,7 +141,7 @@ func splitConfigHosts(s string) []string {
 
 // configAllowsHost は、このHostからの設定変更を許すかを返す。公開FQDNを使う
 // DNSリバインディングを防ぐため、手元から届くHost(IPアドレス、localhost、ドットを
-// 含まない単一ラベル名、.local/.ts.net/.onion)と、extraに挙げたHostだけを許す。
+// 含まない単一ラベル名、LANやTailscaleで使う名前)と、extraに挙げたHostだけを許す。
 func configAllowsHost(host string, extra []string) bool {
 	h := host
 	if name, _, err := net.SplitHostPort(host); err == nil {
@@ -157,7 +157,7 @@ func configAllowsHost(host string, extra []string) bool {
 	if net.ParseIP(h) != nil || h == "localhost" || !strings.Contains(h, ".") {
 		return true
 	}
-	for _, suffix := range []string{".local", ".ts.net", ".onion"} {
+	for _, suffix := range []string{".local", ".lan", ".home", ".home.arpa", ".internal", ".ts.net", ".onion"} {
 		if strings.HasSuffix(h, suffix) {
 			return true
 		}

@@ -6,7 +6,7 @@ storage:
   dataRoot: data
 category: social
 name: nomi
-version: "0.1.4"
+version: "0.1.5"
 tagline: Nostrの投稿を手元で全文検索
 description: >-
   Nostrの通常投稿(kind 1)をリレーから集め、このUmbrelの中だけで全文検索できるようにします。
@@ -20,10 +20,13 @@ description: >-
 
   最初は過去の投稿を100万件まで集めます。件数と、集めるリレーは画面で変えられます。
 releaseNotes: >-
-  過去の投稿を集める途中で、期間を飛ばすことがある不具合を直しました。
+  細工された投稿で、特定の言葉の検索ができなくなる不具合を直しました。設定画面の保護も強めました。
 
 
-  更新後に1度だけ、集めた期間に抜けがないかを点検し、抜けていた投稿を集め直します。進み具合は「取り込みの状態」に出ます。
+  画面にバージョンと「nomiのしくみ」のページを足しました。
+
+
+  umbrelOS 2.1.0以上が必要になりました。
 developer: ocknamo
 website: https://github.com/ocknamo/nomi
 dependencies: []

@@ -14,7 +14,7 @@ services:
       PROXY_AUTH_BLACKLIST: "/settings,/settings/*"
 
   server:
-    image: ghcr.io/ocknamo/nomi:0.1.4
+    image: ghcr.io/ocknamo/nomi:0.1.5
     user: "1000:1000"
     restart: on-failure
     # 受け取り済みの投稿を保存し終えてから止まるようにする。
