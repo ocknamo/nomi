@@ -190,6 +190,8 @@ type relayState struct {
 	progress
 	Enabled bool   `json:"enabled"`
 	Error   string `json:"error,omitempty"` // つながらないときの理由
+	// 取得済みの期間に抜けがないかを点検中なら、確かめ終えた位置。
+	Checking int64 `json:"checking,omitempty"`
 }
 
 // States は、選んでいるリレーと、過去に取り込んだことのあるリレーの状態を返す。
@@ -205,6 +207,7 @@ func (c *Collector) States() ([]relayState, error) {
 		s := relayState{progress: progress{URL: url}, Enabled: true}
 		if j := c.jobs[url]; j != nil {
 			s.Error, _ = j.relay.failure.Load().(string)
+			s.Checking = j.relay.checking.Load()
 		}
 		out = append(out, s)
 	}

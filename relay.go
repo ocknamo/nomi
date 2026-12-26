@@ -1,11 +1,13 @@
 package main
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"log"
+	"slices"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -172,23 +174,36 @@ func (c *relayConn) wait(ctx context.Context, s *subscription) error {
 	}
 }
 
-// page はsinceからuntilまでの新しいほうから1ページ読み、次に読むべきuntilを返す。
-// moreがfalseなら、もう続きはない。
-func (c *relayConn) page(ctx context.Context, kinds []int, since, until int64, out chan<- item) (next int64, more bool, err error) {
-	f := map[string]any{"kinds": kinds, "until": until, "limit": pageLimit}
+// page は1ページの結果。
+type page struct {
+	times []int64 // 届いたイベントの時刻。新しい順
+	seen  int     // そのうち、すでに持っていたもの
+}
+
+// held は、この範囲をすでに取得済みとみなせるかを返す。
+func (p page) held() bool { return p.seen*5 >= len(p.times)*4 }
+
+// page はsinceからuntilまでの新しいほうから、最大limit件を読む。outがnilなら、読むだけで捨てる。
+func (c *relayConn) page(ctx context.Context, kinds []int, since, until int64, limit int, has func(id string) bool, out chan<- item) (p page, err error) {
+	f := map[string]any{"kinds": kinds, "until": until, "limit": limit}
 	if since > 0 {
 		f["since"] = since
 	}
-	oldest, count := until, 0
 	c.pages++
 	id := fmt.Sprintf("p%d", c.pages)
 	s, err := c.open(ctx, id, func(raw json.RawMessage) error {
 		var e struct {
-			CreatedAt int64 `json:"created_at"`
+			ID        string `json:"id"`
+			CreatedAt int64  `json:"created_at"`
 		}
 		if json.Unmarshal(raw, &e) == nil {
-			count++
-			oldest = min(oldest, e.CreatedAt)
+			p.times = append(p.times, e.CreatedAt)
+			if len(e.ID) == 64 && has(e.ID) {
+				p.seen++
+			}
+		}
+		if out == nil {
+			return nil
 		}
 		return push(ctx, out, item{raw: raw})
 	}, f)
@@ -197,16 +212,13 @@ func (c *relayConn) page(ctx context.Context, kinds []int, since, until int64, o
 	}
 	c.forget(id)
 	if err != nil && !errors.Is(err, errRejected) {
-		return until, false, err
+		return page{}, err
 	}
 	if cerr := c.send(ctx, "CLOSE", id); cerr != nil || err != nil {
-		return until, false, errors.Join(cerr, err)
+		return page{}, errors.Join(cerr, err)
 	}
-	// 同じ秒のイベントがページをまたぐため、境界の秒は次のページでも取得する。
-	if oldest == until {
-		oldest--
-	}
-	return oldest, count > 0, nil
+	slices.SortFunc(p.times, func(a, b int64) int { return cmp.Compare(b, a) })
+	return p, nil
 }
 
 func push(ctx context.Context, out chan<- item, it item) error {
@@ -228,12 +240,14 @@ type Relay struct {
 	live   bool  // 新着を購読し続ける。falseなら、遡り終えたところで終わる
 	target int64 // kind 1をこの件数だけ保存するまで遡る。0なら遡らない
 
-	failure atomic.Value // つながっていない理由(string)。つながっていれば空
+	checking atomic.Int64 // 点検中なら、確かめ終えた位置
+	failure  atomic.Value // つながっていない理由(string)。つながっていれば空
 
 	since    int64  // いまの接続を張った時刻
 	gaps     []span // 取れていない期間。取得が進むたびにtoが縮む
 	past     *span  // 遡っている期間
 	pastDone bool
+	check    *span // 抜けがないかを、これから確かめる期間
 }
 
 type span struct{ from, to int64 }
@@ -280,6 +294,9 @@ func (r *Relay) connect(ctx context.Context) error {
 			}
 			run(func() error { return r.keepAlive(ctx, c) })
 		}
+		if err := r.recheck(ctx, c); err != nil {
+			return err
+		}
 		if err := r.backfill(ctx, c); err != nil || !r.live {
 			return err
 		}
@@ -305,8 +322,15 @@ func (r *Relay) begin(ctx context.Context) error {
 		if err != nil {
 			return err
 		}
+		at, checked, err := r.g.kv.Checkpoint('c', r.url)
+		if err != nil {
+			return err
+		}
+		if !checked {
+			at = hi
+		}
 		if !ok || !known {
-			lo = now
+			lo, at = now, 0
 			if err := push(ctx, r.g.in, item{cp: &checkpoint{'l', r.url, now}}); err != nil {
 				return err
 			}
@@ -317,6 +341,11 @@ func (r *Relay) begin(ctx context.Context) error {
 			}
 		}
 		r.past = &span{0, lo}
+		if at > lo {
+			r.check = &span{lo, at}
+		} else if err := push(ctx, r.g.in, item{cp: &checkpoint{'c', r.url, 0}}); err != nil {
+			return err
+		}
 	}
 	if r.live && (known || r.since > 0) {
 		from := hi
@@ -344,7 +373,7 @@ func (r *Relay) follow(ctx context.Context, c *relayConn) error {
 	r.failure.Store("")
 	log.Printf("%s: subscribed", r.url)
 	for len(r.gaps) > 0 {
-		if err := r.pageBack(ctx, c, []int{1, 5}, &r.gaps[0], func() bool { return true }); err != nil {
+		if err := r.pageBack(ctx, c, []int{1, 5}, &r.gaps[0], func(page) bool { return true }); err != nil {
 			return fmt.Errorf("gap fill: %w", err)
 		}
 		r.gaps = r.gaps[1:]
@@ -380,6 +409,16 @@ func (r *Relay) keepAlive(ctx context.Context, c *relayConn) error {
 
 func (r *Relay) wantsPast() bool { return !r.pastDone && r.g.Notes.Load() < r.target }
 
+func (r *Relay) roomLeft() bool {
+	free, err := freeBytes(r.g.dir)
+	if err == nil && free < minFreeBytes {
+		log.Printf("%s: ディスクの空きが%dGBを切ったため、遡るのを止める", r.url, minFreeBytes>>30)
+		r.pastDone = true
+		return false
+	}
+	return true
+}
+
 // backfill は取得済み期間の古い端から遡る。
 // 過去のkind 5は取得しない。リレーが削除済みの投稿をすでに除いているため大半は役に立たず、
 // kind 1の削除に絞るタグ検索は、リレーによっては数分かかるほど重い(eval/sources.md)。
@@ -387,15 +426,11 @@ func (r *Relay) backfill(ctx context.Context, c *relayConn) error {
 	if !r.wantsPast() {
 		return nil
 	}
-	err := r.pageBack(ctx, c, []int{1}, r.past, func() bool {
+	err := r.pageBack(ctx, c, []int{1}, r.past, func(page) bool {
 		if push(ctx, r.g.in, item{cp: &checkpoint{'l', r.url, r.past.to}}) != nil {
 			return false
 		}
-		if free, err := freeBytes(r.g.dir); err == nil && free < minFreeBytes {
-			log.Printf("%s: ディスクの空きが%dGBを切ったため、遡るのを止める", r.url, minFreeBytes>>30)
-			return false
-		}
-		return r.wantsPast()
+		return r.wantsPast() && r.roomLeft()
 	})
 	if err = errors.Join(err, ctx.Err()); err != nil {
 		return err // 切れただけなら、つなぎ直して続ける
@@ -411,34 +446,176 @@ func (r *Relay) backfill(ctx context.Context, c *relayConn) error {
 
 // pageBack はspの新しいほうから遡ってイベントを流し、進むたびにsp.toを縮める。
 // 1ページ終えるごとにonPageを呼び、falseが返れば止める。
-func (r *Relay) pageBack(ctx context.Context, c *relayConn, kinds []int, sp *span, onPage func() bool) error {
-	retry := rejectedWait
-	for sp.to >= sp.from {
+func (r *Relay) pageBack(ctx context.Context, c *relayConn, kinds []int, sp *span, onPage func(p page) bool) error {
+	for empty := 0; sp.to >= sp.from; {
+		p, err := r.fetch(ctx, c, kinds, *sp, pageLimit, r.g.in)
+		if err != nil {
+			return err
+		}
+		if len(p.times) == 0 {
+			// 一時的に空が返ることもあるため、長い期間を終わりとみなす前に確かめる。
+			if empty++; empty < 3 && sp.to-sp.from > 86400 {
+				if err := sleep(ctx, 10*pagePause); err != nil {
+					return err
+				}
+				continue
+			}
+			sp.to = sp.from - 1
+			return nil
+		}
+		empty = 0
+		if sp.to, err = r.advance(ctx, c, kinds, *sp, p.times); err != nil {
+			return err
+		}
+		if !onPage(p) {
+			return nil
+		}
+	}
+	return nil
+}
+
+// fetch は1ページ取り、続けて要求しないように休む。断られたら待ってやり直す。
+func (r *Relay) fetch(ctx context.Context, c *relayConn, kinds []int, sp span, limit int, out chan<- item) (page, error) {
+	has := func(id string) bool { ok, _ := r.g.kv.Seen(id); return ok }
+	for retry := rejectedWait; ; {
 		began := time.Now()
-		next, more, err := c.page(ctx, kinds, sp.from, sp.to, r.g.in)
-		switch {
-		case errors.Is(err, errRejected):
+		p, err := c.page(ctx, kinds, sp.from, sp.to, limit, has, out)
+		if errors.Is(err, errRejected) {
 			// 張り直すとかえって負荷になるため、つないだまま待ってからやり直す。
 			wait := retry.next()
 			log.Printf("%s: %v (retry in %v from %s)", r.url, err, wait, rfc3339(sp.to))
 			if err := sleep(ctx, wait); err != nil {
+				return page{}, err
+			}
+			continue
+		}
+		if err != nil {
+			return page{}, err
+		}
+		return p, sleep(ctx, max(pagePause, time.Since(began)))
+	}
+}
+
+// advance は、届いたイベントの時刻から次に読む位置を決める。
+//
+// リレーはまれに、離れた時期のイベントを含むページを返す。それをそのまま信じると、
+// 間の期間をすべて飛ばしてしまう。不自然な空白があれば、その期間だけを取り直して確かめる。
+func (r *Relay) advance(ctx context.Context, c *relayConn, kinds []int, sp span, times []int64) (next int64, err error) {
+	until := sp.to
+	for {
+		i := findHole(until, times)
+		if i < 0 {
+			break
+		}
+		hole := span{times[i] + 1, until}
+		if i > 0 {
+			hole.to = times[i-1]
+		}
+		var found page
+		for try := 0; try < 2 && len(found.times) == 0; try++ {
+			// 端のイベントは手元にあるため、それより古いものがあるかを見る。
+			if found, err = r.fetch(ctx, c, kinds, span{hole.from, hole.to - 1}, pageLimit, r.g.in); err != nil {
+				return 0, err
+			}
+		}
+		if len(found.times) > 0 {
+			log.Printf("%s: %sから%sへ飛ぶところを取り直した", r.url, rfc3339(hole.to), rfc3339(times[i]))
+			until, times = hole.to, found.times
+			continue
+		}
+		until, times = times[i], times[i:] // 本当に投稿がない期間
+	}
+	// 同じ秒のイベントがページをまたぐため、境界の秒は次のページでも取得する。
+	if next = times[len(times)-1]; next >= sp.to {
+		next = sp.to - 1
+	}
+	return next, nil
+}
+
+// findHole は、周りと比べて不自然に長い空白を探し、その古い側の位置を返す。なければ-1。
+func findHole(until int64, times []int64) int {
+	gaps := make([]int64, len(times))
+	prev := until
+	for i, t := range times {
+		gaps[i], prev = prev-t, t
+	}
+	limit := int64(3600)
+	if len(gaps) >= 20 { // 少なければ、もともとまばらなのかを判断できない
+		sorted := slices.Sorted(slices.Values(gaps))
+		limit = max(limit, 50*sorted[len(sorted)/2])
+	}
+	return slices.IndexFunc(gaps, func(g int64) bool { return g > limit })
+}
+
+/* 抜けの点検 */
+
+const (
+	probeStep  = 86400 // 点検する間隔
+	probeLimit = 50
+)
+
+// recheck は、取得済みのはずの期間に抜けがないかを、1日ごとに少しだけ取って確かめ、抜けていれば埋める。
+// 0.1.3までは、途中を飛ばしたまま取得済みと記録することがあったため、更新後に1度だけ行う。
+func (r *Relay) recheck(ctx context.Context, c *relayConn) error {
+	defer r.checking.Store(0)
+	save := func() error {
+		r.checking.Store(r.check.to)
+		return push(ctx, r.g.in, item{cp: &checkpoint{'c', r.url, r.check.to}})
+	}
+	for r.check != nil && r.wantsPast() {
+		r.checking.Store(r.check.to)
+		if r.check.to <= r.check.from {
+			log.Printf("%s: 抜けの点検が終わった", r.url)
+			r.check = nil
+			return push(ctx, r.g.in, item{cp: &checkpoint{'c', r.url, 0}})
+		}
+		at := max(r.check.to-probeStep, r.check.from)
+		ok, err := r.holds(ctx, c, at)
+		if err != nil {
+			return err
+		}
+		if ok {
+			r.check.to = at
+			if err := save(); err != nil {
 				return err
 			}
 			continue
-		case err != nil:
+		}
+		// 抜けの新しい側の端を絞り込み、そこから取得済みの期間に着くまで集める。
+		fill := span{r.check.from, r.check.to}
+		for fill.to-at > 600 {
+			mid := (fill.to + at) / 2
+			if ok, err = r.holds(ctx, c, mid); err != nil {
+				return err
+			}
+			if ok {
+				fill.to = mid
+			} else {
+				at = mid
+			}
+		}
+		log.Printf("%s: %sから抜けていたため、集め直す", r.url, rfc3339(fill.to))
+		var saveErr error
+		pages, found := 0, false
+		err = r.pageBack(ctx, c, []int{1}, &fill, func(p page) bool {
+			r.check.to = fill.to
+			saveErr = save()
+			pages++
+			found = found || !p.held()
+			// 最初の数ページは、端の手前の取得済みの分を含む。
+			reached := p.held() && (found || pages >= 3)
+			return saveErr == nil && r.wantsPast() && r.roomLeft() && !reached
+		})
+		if err = errors.Join(err, saveErr, ctx.Err()); err != nil {
 			return err
 		}
-		retry.reset()
-		if !more {
-			next = sp.from - 1
-		}
-		sp.to = next
-		if !more || !onPage() {
-			return nil
-		}
-		if err := sleep(ctx, max(pagePause, time.Since(began))); err != nil {
-			return err
-		}
+		r.check.to = min(r.check.to, fill.to)
 	}
 	return nil
+}
+
+// holds は、atより前の投稿をすでに持っているかを確かめる。
+func (r *Relay) holds(ctx context.Context, c *relayConn, at int64) (bool, error) {
+	p, err := r.fetch(ctx, c, []int{1}, span{r.check.from, at}, probeLimit, nil)
+	return p.held(), err
 }

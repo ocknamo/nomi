@@ -280,7 +280,8 @@ function range(x, now) {
   if (x.error) return "つながりません(自動でやり直します)";
   if (!x.to) return "つないでいます";
   const late = lag(now - x.to);
-  return day.format(x.from * 1000) + " 〜 " + day.format(x.to * 1000) + (late ? "(" + late + "前から止まっています)" : "");
+  return day.format(x.from * 1000) + " 〜 " + day.format(x.to * 1000) + (late ? "(" + late + "前から止まっています)" : "")
+    + (x.checking ? " 抜けがないか点検中: " + day.format(x.checking * 1000) + "まで完了" : "");
 }
 
 // 連絡先は、メール、リンク、npubなら押せるようにする。

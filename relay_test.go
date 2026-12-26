@@ -26,10 +26,14 @@ type fakeRelay struct {
 	events           []*Event // 新しい順
 	cap              int
 	dropAt, rejectAt map[int]bool
+	odd              map[int]string // 番号のREQに、まれに起きるおかしな応答を返す
 
 	reqs, conns, open, maxOpen int
 	untils                     []int64 // kind 1だけを遡るREQのuntil
 	late                       chan *Event
+
+	url    string
+	before func(url string)
 }
 
 func (r *fakeRelay) ServeHTTP(w http.ResponseWriter, req *http.Request) {
@@ -64,7 +68,7 @@ func (r *fakeRelay) ServeHTTP(w http.ResponseWriter, req *http.Request) {
 		r.mu.Lock()
 		r.reqs++
 		n := r.reqs
-		drop, reject := r.dropAt[n], r.rejectAt[n]
+		drop, reject, odd := r.dropAt[n], r.rejectAt[n], r.odd[n]
 		r.mu.Unlock()
 		if drop {
 			return
@@ -84,8 +88,19 @@ func (r *fakeRelay) ServeHTTP(w http.ResponseWriter, req *http.Request) {
 				r.untils = append(r.untils, int64(*f.Until))
 				r.mu.Unlock()
 			}
+			events := r.events
+			switch odd {
+			case "outlier": // 離れた時期の1件が混ざる
+				old := events[len(events)-20]
+				sent[old.ID] = true
+				send(fmt.Sprintf(`["EVENT",%s,%s]`, m[1], old.Raw))
+			case "older": // 丸ごと古いページになる
+				events = events[len(events)-60:]
+			case "empty":
+				events = nil
+			}
 			n := 0
-			for _, e := range r.events {
+			for _, e := range events {
 				if n < min(r.cap, f.Limit) && f.Matches(&e.Event) {
 					n++
 					if !sent[e.ID] {
@@ -230,7 +245,7 @@ func TestRelayUsesOneConnection(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer kv.Close()
-	if err := kv.Commit(nil, []checkpoint{{'h', url, now - 3600}, {'l', url, now - 10000}}); err != nil {
+	if err := kv.Commit(nil, []checkpoint{{'h', url, now - 3600}, {'l', url, now - 10000}, {'c', url, 0}}); err != nil {
 		t.Fatal(err)
 	}
 	raw, _ := NewRawWriter(dir)
@@ -481,5 +496,117 @@ func TestTargetSetting(t *testing.T) {
 	}
 	if !slices.IsSortedFunc(relay.untils, func(a, b int64) int { return cmp.Compare(b, a) }) {
 		t.Errorf("went back to newer pages: %v", relay.untils)
+	}
+}
+
+// collectAll は、リレーから遡り終えるまで動かして、集めた件数を返す。
+func collectAll(t *testing.T, relay *fakeRelay, kv *KV, dir string) int64 {
+	t.Helper()
+	rs := httptest.NewServer(relay)
+	defer rs.Close()
+	relay.url = "ws" + strings.TrimPrefix(rs.URL, "http")
+	if relay.before != nil {
+		relay.before(relay.url)
+	}
+	qs := httptest.NewServer(&fakeQuickwit{})
+	defer qs.Close()
+	idx, _ := NewIndex(qs.URL, Bigram)
+	raw, _ := NewRawWriter(dir)
+	defer raw.Close()
+	g := NewIngestor(kv, raw, idx)
+	done := make(chan error, 1)
+	go func() { done <- g.Run(context.Background()) }()
+	(&Relay{g: g, url: relay.url, target: 1 << 40}).Run(context.Background())
+	close(g.in)
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+	return g.Notes.Load()
+}
+
+// timeline は、now-startから古いほうへ、every秒おきにn件並べる。
+func timeline(t *testing.T, start, every int64, n int) (out []*Event) {
+	now := time.Now().Unix()
+	for i := range n {
+		out = append(out, signedAt(t, now-start-int64(i)*every, 1, fmt.Sprint(start, "-", i)))
+	}
+	return out
+}
+
+// リレーがおかしなページを返しても、間の期間を飛ばさない。
+func TestBackfillDoesNotJump(t *testing.T) {
+	fastRetry(t)
+	events := timeline(t, 100, 600, 200)
+	events = append(events, timeline(t, 10*86400, 600, 200)...) // 間は、本当に投稿がない
+	for _, odd := range []string{"", "outlier", "older", "empty"} {
+		relay := &fakeRelay{cap: 20, events: events, odd: map[int]string{1: odd, 4: odd, 5: odd, 15: odd}}
+		dir := t.TempDir()
+		kv, err := OpenKV(dir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if n := collectAll(t, relay, kv, dir); n != int64(len(events)) {
+			t.Errorf("%q: collected %d of %d", odd, n, len(events))
+		}
+		if relay.reqs > 45 {
+			t.Errorf("%q: %d requests for %d pages", odd, relay.reqs, len(events)/relay.cap)
+		}
+		kv.Close()
+	}
+}
+
+// 以前の版が飛ばした期間だけを見つけて埋め、終わったら繰り返さない。
+func TestRecheckFillsSkippedRange(t *testing.T) {
+	fastRetry(t)
+	events := timeline(t, 100, 100, 6000) // 約7日分
+	have := append(append([]*Event{}, events[:2000]...), events[2700:]...)
+	dir := t.TempDir()
+	kv, err := OpenKV(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer kv.Close()
+	if err := kv.Commit(have, nil); err != nil {
+		t.Fatal(err)
+	}
+	relay := &fakeRelay{cap: 50, events: events}
+	relay.before = func(url string) {
+		now := time.Now().Unix()
+		if err := kv.Commit(nil, []checkpoint{{'h', url, now}, {'l', url, int64(events[len(events)-1].CreatedAt)}}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if n := collectAll(t, relay, kv, dir); n != 700 {
+		t.Errorf("filled %d notes, want 700", n)
+	}
+	// 全部を取り直せば120ページかかる。
+	if relay.reqs > 50 {
+		t.Errorf("%d requests to fill 14 pages", relay.reqs)
+	}
+	at, ok, _ := kv.Checkpoint('c', relay.url)
+	if !ok || at != 0 {
+		t.Errorf("recheck not marked as finished: %d %v", at, ok)
+	}
+}
+
+func TestFindHole(t *testing.T) {
+	var sparse []int64
+	for i := range 25 {
+		sparse = append(sparse, 290000-int64(i)*10000)
+	}
+	for _, c := range []struct {
+		until int64
+		times []int64
+		want  int
+	}{
+		{100000, []int64{99990, 99980, 99970}, -1},
+		{100000, []int64{99990, 99980, 50000}, 2},
+		{100000, []int64{50000, 49990, 49980}, 0},
+		{100000, []int64{50000}, 0},
+		{300000, sparse, -1}, // もともとまばらなら疑わない
+	} {
+		if got := findHole(c.until, c.times); got != c.want {
+			t.Errorf("findHole(%d, %v) = %d, want %d", c.until, c.times, got, c.want)
+		}
 	}
 }
