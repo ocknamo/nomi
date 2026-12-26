@@ -7,6 +7,9 @@ services:
       APP_PORT: 7777
       # NostrクライアントはumbrelOSにログインできないため、検索はLAN内に認証なしで公開する。
       # 設定の変更だけは、umbrelOSのログインを求める。
+      # 2.1.0未満のapp-proxyは復号前の生パスで照合するため、/%73ettings/config のような
+      # 別表記がこのブラックリストを素通りする。nomi側(web.go)でも正規表記以外の
+      # /settings/config を拒否して、どの版でも別表記による認証回避を防いでいる。
       PROXY_AUTH_WHITELIST: "*"
       PROXY_AUTH_BLACKLIST: "/settings,/settings/*"
 

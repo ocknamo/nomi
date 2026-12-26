@@ -15,7 +15,7 @@ Nostrリレー ─→ nomi(取り込み) ─┬→ 元データ zstd圧縮JSONL 
 
 ## Umbrelで使う
 
-このリポジトリは、Umbrelのコミュニティアプリストアを兼ねる。App Storeの「Community App Stores」に `https://github.com/ocknamo/nomi` を追加し、nomiを入れる。
+このリポジトリは、Umbrelのコミュニティアプリストアを兼ねる。App Storeの「Community App Stores」に `https://github.com/ocknamo/nomi` を追加し、nomiを入れる。umbrelOSは2.1.0以上が要る(それ未満のapp-proxyは設定画面の保護を別表記ですり抜けられるため)。
 
 - アプリを開くと検索画面が出る。Nostrクライアントには、検索リレーとして `ws://umbrel.local:7777` を登録する。いま開いているアドレスでのURLは、画面からコピーできる。
 - NostrクライアントはumbrelOSにログインできないため、認証をかけていない。**同じLANにいる人は誰でも検索できる。** 書き込みは受け付けない。
@@ -46,7 +46,7 @@ Nostrクライアントには `wss://search.example.com` を登録する。`wss:
 docker compose up -d --build
 ```
 
-`http://<ホスト>:7777` で検索画面が開く。Umbrelと違って設定の変更にもログインを求めないため、信頼できるLANの中で使う。コマンドからも検索できる。
+`http://<ホスト>:7777` で検索画面が開く。Umbrelと違って設定の変更にもログインを求めないため、信頼できるLANの中で使う。設定の変更は、手元から届くHost(IPアドレス、`localhost`、ドットを含まない名前、`.local`/`.ts.net`/`.onion`)に限る。公開ドメインを前に置いて設定も変えるなら、そのHostを `NOMI_ALLOWED_HOSTS` に挙げる。コマンドからも検索できる。
 
 ```sh
 nak req -k 1 --search ビットコイン ws://localhost:7777 </dev/null
@@ -59,6 +59,7 @@ nak req -k 1 --search ビットコイン ws://localhost:7777 </dev/null
 | `NOMI_RELAYS` | `wss://yabu.me,wss://x.kojira.io` | 取得元のリレー。画面で選ぶと、そちらを優先する |
 | `NOMI_BACKFILL` | `0` | 索引がこの件数になるまで、検索を提供しながら過去へ遡って取り込む。画面で選ぶと、そちらを優先する |
 | `NOMI_BIND` | `0.0.0.0` | 公開するアドレス。本体からだけ使うなら `127.0.0.1` |
+| `NOMI_ALLOWED_HOSTS` | (空) | 設定変更を許すHostの追加。公開ドメインから設定も変えるとき、そのHostをカンマ区切りで挙げる |
 | `NOMI_TOKENIZER` | `bigram` | `unicode_segmenter` も選べる。変えたら `reindex` する |
 
 過去分は `NOMI_BACKFILL=10000000` のように指定すれば、検索を止めずに取り込める。ディスクの空きが20GBを切ると、遡るのをやめる(新着は取り込み続ける)。取得元の候補は [eval/sources.md](eval/sources.md) にまとめた。
