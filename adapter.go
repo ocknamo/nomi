@@ -68,7 +68,7 @@ func (a *Adapter) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			w.Header().Set("Content-Type", "application/nostr+json")
 			info := map[string]any{
 				"name": "nomi", "description": "Full-text search for kind 1 (NIP-50). Read only.",
-				"software": "https://github.com/ocknamo/nomi", "supported_nips": []int{1, 9, 11, 40, 50},
+				"software": "https://github.com/ocknamo/nomi", "version": version, "supported_nips": []int{1, 9, 11, 40, 50},
 				"limitation": map[string]any{"max_limit": maxLimit, "default_limit": defaultLimit, "max_filters": maxFilters, "restricted_writes": true},
 			}
 			a.site().describe(info)

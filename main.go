@@ -18,6 +18,9 @@ import (
 	"time"
 )
 
+// version は、イメージを作るときにタグの版が入る。
+var version = "dev"
+
 const usage = `usage: nomi <command> [flags]
 
   serve                    NIP-50リレーと検索画面を起動し、NOMI_RELAYSを購読して取り込み続ける

@@ -1,0 +1,126 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>しくみ - nomi</title>
+<link rel="icon" href="../icon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="../style.css">
+<link rel="stylesheet" href="about.css">
+</head>
+<body>
+<header>
+  <div class="in">
+    <div class="brand"><a href="../">nomi</a></div>
+  </div>
+</header>
+<main>
+<section class="band tint"><div class="in hero"><div>
+<h1>元データさえ残せば、検索はいつでも作り直せる</h1>
+<p>nomiは、Nostrの通常投稿(kind 1)をリレーから集め、家庭用サーバーのUmbrel Home 1台で全文検索できるようにします。受け取った投稿は、そのままの形でファイルに保存します。これを「元データ」と呼び、検索用の索引はここから作ります。ブラウザやNostrクライアントから検索できます。</p>
+<p>ボタンを押すと、それぞれの経路だけが残ります。</p>
+<div class="btns" role="group" aria-label="強調する経路">
+<button id="f-all" data-f="all" aria-pressed="true">全体</button>
+<button id="f-ingest" data-f="ingest" aria-pressed="false">取り込む</button>
+<button id="f-search" data-f="search" aria-pressed="false">検索する</button>
+<button id="f-del" data-f="del" aria-pressed="false">消す</button>
+<button id="f-rebuild" data-f="rebuild" aria-pressed="false">作り直す</button>
+</div></div>
+<figure>
+<div class="scroll" tabindex="0" aria-label="構成図(横にスクロールできます)">
+<svg id="map" data-flow="all" viewBox="0 0 760 680" role="img" aria-label="Nostrリレーから届いた投稿を、nomiの取り込みが元データ、Quickwit、Pebbleの順に保存する。ブラウザやNostrクライアントの検索はnomiの検索の窓口が受け、Quickwitの候補をPebbleの削除記録と照合して返す。元データは外付けHDDにバックアップし、Quickwitの索引は元データから作り直せる。">
+<defs><marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="11" markerHeight="11" markerUnits="userSpaceOnUse" orient="auto-start-reverse"><path d="M0 0 10 5 0 10z" fill="context-stroke"/></marker></defs>
+<rect class="f" x="8" y="126" width="744" height="426" stroke-dasharray="7 5"/>
+<text x="370" y="150">Umbrel Home(1つのUmbrelアプリ)</text>
+<rect class="f" x="24" y="166" width="712" height="150"/>
+<text x="370" y="190">nomi(1プロセス、メモリ上限1GB)</text>
+
+<g class="p" data-in="ingest del"><rect class="b" x="40" y="14" width="220" height="58"/><text class="t" x="150" y="39">Nostrリレー</text><text x="150" y="59">yabu.me など</text></g>
+<g class="p" data-in="search"><rect class="b" x="500" y="14" width="220" height="58"/><text class="t" x="610" y="39">ブラウザ、クライアント</text><text x="610" y="59">LANや公開用のURLから</text></g>
+
+<g class="p" data-in="ingest del"><rect class="b" x="48" y="206" width="204" height="90"/><text class="t" x="150" y="246">取り込み</text><text x="150" y="270">重複と署名を確かめる</text></g>
+<g class="p" data-in="search del"><rect class="b" x="508" y="206" width="204" height="90"/><text class="t" x="610" y="246">検索の窓口</text><text x="610" y="270">検索画面とNIP-50</text></g>
+<g class="p" data-in="ingest search del rebuild"><path class="b" d="M320 222a60 11 0 0 1 120 0v64a60 11 0 0 1-120 0z"/><path class="f" d="M320 222a60 11 0 0 0 120 0"/><text class="t" x="380" y="258">Pebble</text><text x="380" y="279">既読ID、削除</text></g>
+<g class="p k" data-in="ingest del rebuild"><path class="b" d="M48 402a102 14 0 0 1 204 0v96a102 14 0 0 1-204 0z"/><path class="b" d="M48 402a102 14 0 0 0 204 0"/><text class="t" x="150" y="452">元データ</text><text x="150" y="476">受け取った形のまま圧縮</text></g>
+<g class="p" data-in="ingest search del rebuild"><rect class="f" x="368" y="386" width="368" height="148"/><text x="552" y="410">Quickwit(メモリ上限8GB)</text><path class="b" d="M452 434a100 11 0 0 1 200 0v72a100 11 0 0 1-200 0z"/><path class="f" d="M452 434a100 11 0 0 0 200 0"/><text class="t" x="552" y="474">全文検索の索引</text><text x="552" y="496">kind 1だけ、2文字単位</text></g>
+
+<g class="p e" data-in="ingest del"><path d="M150 72V204" marker-end="url(#a)"/><text class="l" x="162" y="104">投稿と削除依頼</text></g>
+<g class="p e" data-in="ingest del"><path d="M110 296V390" marker-end="url(#a)"/><text class="r" x="100" y="352">追記</text></g>
+<g class="p e" data-in="ingest del"><path d="M210 296V348H410V384" marker-end="url(#a)"/><text x="310" y="339">登録、1日1回の削除</text></g>
+<g class="p e" data-in="ingest del"><path d="M252 250H318" marker-end="url(#a)"/><text x="285" y="240">記録</text></g>
+<g class="p e" data-in="search"><path d="M590 72V204" marker-end="url(#a)"/><path d="M630 204V74" marker-end="url(#a)"/><text class="r" x="580" y="104">検索語</text><text class="l" x="640" y="104">投稿</text></g>
+<g class="p e" data-in="search"><path d="M590 296V384" marker-end="url(#a)"/><path d="M630 386V298" marker-end="url(#a)"/><text class="r" x="580" y="352">問い合わせ</text><text class="l" x="640" y="352">候補</text></g>
+<g class="p e" data-in="search del"><path d="M508 250H442" marker-end="url(#a)"/><text x="475" y="240">照合</text></g>
+<g class="p e" data-in="rebuild"><path d="M252 460H366" stroke-dasharray="8 5" marker-end="url(#a)"/><text x="309" y="449">作り直す</text></g>
+<g class="p" data-in="rebuild"><rect class="b" x="40" y="608" width="220" height="58"/><text class="t" x="150" y="633">外付けHDD</text><text x="150" y="653">umbrelOSのバックアップ</text></g>
+<g class="p e" data-in="rebuild"><path d="M120 512V606" marker-end="url(#a)"/><path d="M180 606V514" stroke-dasharray="8 5" marker-end="url(#a)"/><text class="r" x="110" y="580">1時間ごと</text><text class="l" x="190" y="580">壊れたら戻す</text></g>
+</svg></div>
+<figcaption><span class="hint">図は横にスクロールできます。</span>実線は常に動く経路、破線は必要なときだけ動く経路です。塗りつぶした元データだけが、失うと取り直すしかないデータなので、これだけをバックアップします。</figcaption>
+</figure>
+</div></section>
+
+<section class="band"><div class="in">
+<div class="flow"><div><h2>取り込む: 先に保存し、それから索引に入れる</h2><p>最後に「ここまで済んだ」と記録するので、途中で止まっても、その分を取り直すだけで抜けません。二重に入った投稿は、検索と作り直しのときに1つにまとめます。</p></div>
+<ol>
+<li><b>リレーから受け取る</b>新着を購読しながら、停止中の抜けを埋めます。過去分は、指定した件数に届くまで、1ページごとに休みながら遡ります。接続は1つのリレーに1本だけです。遡る途中に不自然な空白があれば、取り直して確かめます。</li>
+<li><b>ふるいにかける</b>Pebbleで既読のIDを飛ばし、残りはIDと署名が正しいかを検証します。</li>
+<li><b>元データとして保存する</b>署名を含む元のJSONを圧縮し、ディスクへの書き込みを確定させます。</li>
+<li><b>Quickwitに登録する</b>削除済みを除いたkind 1だけを入れます。検索できるまで約30秒です。</li>
+<li><b>Pebbleに記録する</b>既読ID、削除、リレーごとの進み具合をまとめて残します。</li>
+</ol></div>
+
+<div class="flow"><div><h2>検索する: 広く集めてから、本文で確かめる</h2><p>Quickwitは本文を2文字ずつに区切って探します。取りこぼしがない代わりに余分な候補が混じるので、検索の窓口が除きます。</p>
+<div class="ex"><p>例: 「東京都」は「東京」と「京都」の両方を含む投稿を探します。</p>
+<div><span><mark>東京都</mark>の天気</span><b>返す</b></div>
+<div><span><mark>東京</mark>から<mark>京都</mark>へ</span><b>除く</b></div></div></div>
+<ol>
+<li><b>検索語を受け取る</b>NIP-50の検索だけに答えます。書き込みや、検索語のない問い合わせは断ります。</li>
+<li><b>表記を揃える</b>全角と半角、大文字と小文字の違いをなくします。本文も登録時に同じ処理をしています。</li>
+<li><b>候補を取る</b>Quickwitが関連度順に返します。1文字の検索は新しい順です。</li>
+<li><b>余分なものを除く</b>検索語を含まないもの、削除済み、期限切れ、同じ本文の投稿を外します。運営者が外した投稿も出しません。同じ投稿者は10件までですが、投稿者を絞り込むと上限はなくなります。</li>
+<li><b>元の投稿を返す</b>署名付きのまま返すので、クライアント側でも検証できます。</li>
+</ol></div>
+
+<div class="flow"><div><h2>消す: まず結果から外し、後で索引から消す</h2><p>投稿した本人の削除依頼(kind 5)だけが効きます。</p></div>
+<ol>
+<li><b>記録する</b>対象のIDと依頼者の組をPebbleに残します。この時点で検索結果に出なくなります。</li>
+<li><b>索引から消す</b>1日1回、Quickwitにまとめて削除を頼みます。登録から2日ほどたったデータに反映されます。</li>
+<li><b>元データには残る</b>元データは追記だけなので、削除された投稿も残ります。作り直すときに除きます。</li>
+</ol></div>
+
+<div class="flow"><div><h2>作り直す: 元データを読み直して索引を入れ替える</h2><p>バックアップから戻したときは、起動すると自動で始まります。文字の区切り方を変えるときは、検索を止めて <code>reindex</code> を実行します。</p></div>
+<ol>
+<li><b>足りないものを見分ける</b>元データがあるのに索引やPebbleがなければ、作り直しを始めます。途中で止まっても、次の起動で最初からやり直します。</li>
+<li><b>元データを最初から読む</b>重複と削除済みを除きます。</li>
+<li><b>空の索引に登録し直す</b>1,003万件で14分24秒でした。その間も検索画面は開けますが、見つからない投稿があります。</li>
+<li><b>Pebbleも戻す</b>既読ID、削除、リレーごとの進み具合が戻り、続きから取り込みます。</li>
+</ol></div>
+</div></section>
+
+<section class="band tint"><div class="in">
+<h2>データは3か所にあり、失ったときの重さが違う</h2>
+<p>1,003万件を入れたときの大きさです。</p>
+<table class="stack"><thead><tr><th>保存先</th><th>大きさ</th><th>場所</th><th>失ったら</th></tr></thead><tbody>
+<tr><td data-l="保存先"><b>元データ</b></td><td data-l="大きさ"><span class="big">3.9 GB</span><div class="bar w78"></div></td><td data-l="場所"><code>data/nomi/raw</code></td><td data-l="失ったら"><b>外付けHDDから戻す。</b>なければリレーから取り直すが、リレーから消えた投稿は戻らない</td></tr>
+<tr><td data-l="保存先"><b>Quickwitの索引</b></td><td data-l="大きさ"><span class="big">5.0 GB</span><div class="bar w100"></div></td><td data-l="場所"><code>data/quickwit</code></td><td data-l="失ったら">起動時に自動で作り直す</td></tr>
+<tr><td data-l="保存先"><b>Pebble</b></td><td data-l="大きさ"><span class="big">1.1 GB</span><div class="bar w22"></div></td><td data-l="場所"><code>data/nomi/kv</code></td><td data-l="失ったら">起動時に自動で戻す</td></tr>
+</tbody></table>
+<p class="after">Quickwitはこのほかに、索引をまとめ直す作業用として最大10GBを使います。</p>
+</div></section>
+
+<section class="band"><div class="in">
+<h2>知っておくこと</h2>
+<div class="notes">
+<p><b>速さ。</b>Umbrel Homeに約1,000万件を集めた状態で、検索の95%が26 ms以内に終わりました。OSのキャッシュが温まる前の1巡目は96 ms以内です。ネットワークの時間は含みません。</p>
+<p><b>大きさ。</b>1件あたり約0.8 KBです。1,000万件で約8 GB、2億件で160 GB前後になる見込みです。上の表は、4コア、メモリ16 GBのクラウドVMで測りました。</p>
+<p><b>検索だけに応えます。</b>投稿の書き込みは受け付けません。設定を変えられるのは運営者だけで、公開用のURLからは変えられません。</p>
+<p><b>集めるのは公開リレーの投稿です。</b>検索結果から外してほしい投稿があるときは、検索画面の下に連絡先が出ていれば、そこへ知らせてください。</p>
+<p><b>nomiは同時に1つだけ動かせます。</b>Pebbleを開けるのが1プロセスだけなので、取り込みと検索の窓口を同じプロセスにまとめています。</p>
+<p><b>誰でも動かせます。</b>Umbrelのコミュニティアプリストアから入れるか、Dockerで動かします。手順は<a href="https://github.com/ocknamo/nomi" target="_blank" rel="noopener noreferrer">GitHubのリポジトリ</a>にあります。</p>
+</div>
+</div></section>
+</main>
+<footer class="in"><p><a href="../">検索に戻る</a></p></footer>
+<script type="module" src="about.js"></script>
+</body>
+</html>

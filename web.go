@@ -28,6 +28,7 @@ type webStats struct {
 	Target     int64        `json:"target"`
 	Relays     []relayState `json:"relays"`
 	Contact    string       `json:"contact,omitempty"`
+	Version    string       `json:"version"`
 	Public     bool         `json:"public,omitempty"` // 外から見ている。設定と空き容量は出さない
 }
 
@@ -145,7 +146,7 @@ func statsOf(data string, idx *Index, c *Collector) func(context.Context) (webSt
 		set := c.Settings()
 		return webStats{
 			Notes: st.Docs, Rebuilding: rebuilt.Load(), FreeBytes: free, Now: time.Now().Unix(),
-			Target: set.Target, Relays: relays, Contact: set.Contact,
+			Target: set.Target, Relays: relays, Contact: set.Contact, Version: version,
 		}, err
 	}
 }

@@ -302,6 +302,7 @@ async function loadStats() {
     if (!r.ok) throw new Error(r.status);
     const s = await r.json();
     showContact(s.contact);
+    $("version").textContent = s.version === "dev" ? "開発版" : "バージョン " + s.version;
     if (read().q) return;
     misses = 0;
     if (s.rebuilding >= 0) say("保存した投稿から索引を作り直しています(" + count(s.rebuilding) + "まで完了)。終わるまで、見つからない投稿があります。", true);
