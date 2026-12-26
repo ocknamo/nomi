@@ -7,6 +7,7 @@ import (
 	"io/fs"
 	"log"
 	"net/http"
+	"path"
 	"strings"
 	"sync"
 	"time"
@@ -26,6 +27,8 @@ type webStats struct {
 	Now        int64        `json:"now"`
 	Target     int64        `json:"target"`
 	Relays     []relayState `json:"relays"`
+	Contact    string       `json:"contact,omitempty"`
+	Public     bool         `json:"public,omitempty"` // 外から見ている。設定と空き容量は出さない
 }
 
 // NewWeb は検索画面と設定画面を返す。WebSocketとNIP-11の要求はrelayに渡す。
@@ -45,6 +48,12 @@ func NewWeb(relay http.Handler, stats func(context.Context) (webStats, error), c
 		h.Set("X-Content-Type-Options", "nosniff")
 		h.Set("Referrer-Policy", "no-referrer")
 		h.Set("Cache-Control", "no-cache")
+		public := visitor(r) != ""
+		// 転送先を間違えて認証のない経路につないでも、外からは設定に触れないようにする。
+		if public && strings.HasPrefix(strings.ToLower(path.Clean("/"+r.URL.Path)), "/settings") {
+			http.Error(w, "設定は、公開用のアドレスからは変えられません", http.StatusForbidden)
+			return
+		}
 		switch r.URL.Path {
 		case "/stats":
 		case "/settings/config":
@@ -59,6 +68,9 @@ func NewWeb(relay http.Handler, stats func(context.Context) (webStats, error), c
 			log.Printf("stats: %v", err)
 			http.Error(w, "unavailable", http.StatusServiceUnavailable)
 			return
+		}
+		if public {
+			st.Public, st.FreeBytes = true, 0
 		}
 		h.Set("Content-Type", "application/json")
 		_ = json.NewEncoder(w).Encode(st)
@@ -130,6 +142,10 @@ func statsOf(data string, idx *Index, c *Collector) func(context.Context) (webSt
 			return webStats{}, err
 		}
 		free, err := freeBytes(data)
-		return webStats{st.Docs, rebuilt.Load(), free, time.Now().Unix(), c.Settings().Target, relays}, err
+		set := c.Settings()
+		return webStats{
+			Notes: st.Docs, Rebuilding: rebuilt.Load(), FreeBytes: free, Now: time.Now().Unix(),
+			Target: set.Target, Relays: relays, Contact: set.Contact,
+		}, err
 	}
 }

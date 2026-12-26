@@ -1,0 +1,5 @@
+# 検索のたびに負荷がかかるため、検索結果のページは巡回させない。
+User-agent: *
+Disallow: /*?
+Disallow: /settings
+Disallow: /stats

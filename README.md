@@ -20,9 +20,25 @@ Nostrリレー ─→ nomi(取り込み) ─┬→ 元データ zstd圧縮JSONL 
 - アプリを開くと検索画面が出る。Nostrクライアントには、検索リレーとして `ws://umbrel.local:7777` を登録する。いま開いているアドレスでのURLは、画面からコピーできる。
 - NostrクライアントはumbrelOSにログインできないため、認証をかけていない。**同じLANにいる人は誰でも検索できる。** 書き込みは受け付けない。
 - 最初は過去の投稿を100万件まで集める(約1GB)。件数と取り込むリレーは、画面の「取り込みの状態」から変えられる。設定の変更だけは、umbrelOSのログインが要る。
-- LANの外から使うときは、TailscaleやCloudflare Tunnelなどを前に置く。Cloudflare Tunnelのように誰でも届く形で公開するなら、認証も付ける。
+- 自分だけがLANの外から使うなら、Tailscaleでつなぐ。誰でも使えるようにするなら、次の「外部に公開する」のとおりにする。
 
 バックアップは、umbrelOSの「設定 > Backups」で外付けHDDを選ぶ。対象は受け取った投稿(元データ)だけで、索引とPebbleは除いてある。戻したあとの起動時に、元データから自動で作り直す。その間も画面は開けるが、見つからない投稿がある。
+
+### 外部に公開する
+
+自分のドメインとCloudflareのアカウントを使い、Cloudflare Tunnelで公開する。ルーターの設定は要らず、自宅のIPも見えない。この手順は、まだ実機で試していない。
+
+1. nomiの設定画面で、連絡先を書いて保存する。検索画面の下とリレーの情報(NIP-11)に出る。
+2. UmbrelのApp Storeから「Cloudflare Tunnel」を入れ、[案内](https://github.com/Radiokot/umbrel-cloudflared/wiki/How-to-set-up-Cloudflare-Tunnel-on-your-Umbrel)に沿ってトンネルのトークンを登録する。
+3. Cloudflareの管理画面で公開するホスト名(例: `search.example.com`)を足し、転送先を `http://umbrel.local:7777` にする。
+4. `https://search.example.com` で検索画面が開くこと、`https://search.example.com/settings/` で設定が開かないことを確かめる。
+
+Nostrクライアントには `wss://search.example.com` を登録する。`wss://` なので、Webのクライアントからも使える。
+
+- **設定は外から変えられない。** Umbrelのログインに加え、Cloudflareを通った要求はnomi自身も断る。
+- **混雑への備え:** 同時に動かす検索は4つまでで、3秒待っても順番が来なければ断る。1人の訪問者(IPv6は/64ごと)は接続を10本まで、検索を毎秒5回までに抑える。
+- **消してほしいと言われたら:** 設定画面の「検索結果に出さない投稿と投稿者」に、投稿のリンクか投稿者のnpubを書く。手元のデータからは消えない。
+- 検索された言葉は、エラーのときを除いてログに残さない。Cloudflareは通信の中身を見られる立場にある。
 
 ## Dockerで動かす
 

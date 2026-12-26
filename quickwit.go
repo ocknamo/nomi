@@ -191,6 +191,8 @@ type Query struct {
 	Authors []string
 	Since   *int64
 	Until   *int64
+
+	NotAuthors []string
 }
 
 type Hit struct {
@@ -261,13 +263,17 @@ func (x *Index) search(ctx context.Context, q Query, from, size int, include str
 		}
 		filter = append(filter, map[string]any{"range": map[string]any{"created_at": r}})
 	}
+	match := map[string]any{"must": must, "filter": filter}
+	if len(q.NotAuthors) > 0 {
+		match["must_not"] = []any{map[string]any{"terms": map[string]any{"pubkey": q.NotAuthors}}}
+	}
 	sort := []any{}
 	for _, f := range sortBy {
 		sort = append(sort, map[string]any{f: map[string]any{"order": "desc"}})
 	}
 	body, err := json.Marshal(map[string]any{
 		"from": from, "size": size, "track_total_hits": true,
-		"query": map[string]any{"bool": map[string]any{"must": must, "filter": filter}},
+		"query": map[string]any{"bool": match},
 		"sort":  sort,
 	})
 	if err != nil {

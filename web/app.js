@@ -195,6 +195,7 @@ function explain(err) {
   if (/longer than/.test(err.message)) return "検索語が長すぎます。短くしてください。";
   if (err.message === "timeout") return "時間内に結果が返りませんでした。もう一度お試しください。";
   if (err.message === "offline") return "nomiに接続できません。起動しているか確認してください。";
+  if (/^rate-limited/.test(err.message)) return "混み合っています。少し待ってから、もう一度お試しください。";
   return "検索できませんでした。しばらくしてからお試しください。";
 }
 
@@ -282,6 +283,16 @@ function range(x, now) {
   return day.format(x.from * 1000) + " 〜 " + day.format(x.to * 1000) + (late ? "(" + late + "前から止まっています)" : "");
 }
 
+// 連絡先は、メール、リンク、npubなら押せるようにする。
+function showContact(text) {
+  $("contact").hidden = !text;
+  if (!text) return;
+  const href = /^https?:\/\/\S+$/.test(text) ? text
+    : /^(npub|nprofile)1[0-9a-z]+$/.test(text) ? "https://njump.me/" + text
+    : /^[^\s@:/?]+@[^\s@:/?]+$/.test(text) ? "mailto:" + text : "";
+  $("contact").replaceChildren("投稿を検索結果から外す依頼や、お問い合わせ: ", href ? outside(href, text) : text);
+}
+
 let misses = 0;
 
 async function loadStats() {
@@ -289,6 +300,7 @@ async function loadStats() {
     const r = await fetch("stats");
     if (!r.ok) throw new Error(r.status);
     const s = await r.json();
+    showContact(s.contact);
     if (read().q) return;
     misses = 0;
     if (s.rebuilding >= 0) say("保存した投稿から索引を作り直しています(" + count(s.rebuilding) + "まで完了)。終わるまで、見つからない投稿があります。", true);
@@ -299,6 +311,8 @@ async function loadStats() {
       el("span", { textContent: range(x, s.now), title: x.error || "" }))));
     $("goal").textContent = !s.relays.some((x) => x.enabled) ? "リレーを選んでいないため、集めるのを止めています。"
       : s.target > s.notes ? "過去の投稿を、" + count(s.target) + "になるまで集めています。" : "新着の投稿を集めています。";
+    // 公開用のアドレスから見ているときは、管理のための情報を出さない。
+    $("free").hidden = $("settings").hidden = !!s.public;
     $("free").textContent = "ディスクの空き " + Math.floor(s.free_bytes / 1e9).toLocaleString("ja-JP") + " GB";
   } catch {
     // 一時的な失敗で表示がちらつかないよう、続けて失敗したときだけ伝える。
@@ -341,3 +355,4 @@ for (const id of ["t", "s"]) $(id).onchange = () => go({ ...read(), q: $("q").va
 $("by").onclick = () => go({ ...read(), by: "" });
 addEventListener("popstate", run);
 run();
+if (read().q) loadStats(); // 検索結果から開いたときも、連絡先を出す

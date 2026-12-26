@@ -327,11 +327,11 @@ func TestRelaySettings(t *testing.T) {
 	g := NewIngestor(kv, raw, idx)
 	ingested := make(chan error, 1)
 	go func() { ingested <- g.Run(context.Background()) }()
-	col, err := NewCollector(g, dir, settings{urls[:1], 1000})
+	col, err := NewCollector(g, dir, settings{Relays: urls[:1], Target: 1000})
 	if err != nil {
 		t.Fatal(err)
 	}
-	web := httptest.NewServer(NewWeb(NewAdapter(&fakeSearch{}, fakeDel{}), func(context.Context) (webStats, error) { return webStats{}, nil }, col))
+	web := httptest.NewServer(NewWeb(NewAdapter(&fakeSearch{}, fakeDel{}, nil), func(context.Context) (webStats, error) { return webStats{}, nil }, col))
 	defer web.Close()
 	put := func(body, origin string) (int, string) {
 		t.Helper()
@@ -382,7 +382,7 @@ func TestRelaySettings(t *testing.T) {
 	}
 
 	code, body := put(fmt.Sprintf(`{"relays":[%q,%q],"target":1000}`, urls[1]+"/", urls[1]), web.URL)
-	if want := fmt.Sprintf(`{"relays":[%q],"target":1000}`, urls[1]); code != 200 || body != want {
+	if want := fmt.Sprintf(`{"relays":[%q],"target":1000,"contact":"","hidden":[]}`, urls[1]); code != 200 || body != want {
 		t.Errorf("put: %d %s, want %s", code, body, want)
 	}
 	until("the switch", func() bool { return g.Notes.Load() == 2 && open() == [2]int{0, 1} })
@@ -442,7 +442,7 @@ func TestTargetSetting(t *testing.T) {
 	g := NewIngestor(kv, raw, idx)
 	ingested := make(chan error, 1)
 	go func() { ingested <- g.Run(context.Background()) }()
-	set := settings{[]string{"ws" + strings.TrimPrefix(rs.URL, "http")}, 1010}
+	set := settings{Relays: []string{"ws" + strings.TrimPrefix(rs.URL, "http")}, Target: 1010}
 	col, err := NewCollector(g, dir, set)
 	if err != nil {
 		t.Fatal(err)

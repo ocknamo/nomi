@@ -24,11 +24,16 @@ const (
 	maxListLen    = 500 // ids、authorsの要素数の上限
 	maxFilters    = 5
 	maxRounds     = 5 // 除外で件数が足りないときに追加取得する回数の上限
-	maxConns      = 200
+	maxConns      = 1000
+	maxPerClient  = 10 // 1人の訪問者が同時に張れる接続
+	maxSearches   = 4  // 同時に動かす検索。Umbrel Homeのコア数に合わせている
 	reqPerSec     = 5
 	reqBurst      = 20
 	searchTimeout = 10 * time.Second
 )
+
+// 混んでいるときに、検索の順番を待つ時間。
+var searchWait = 3 * time.Second
 
 // Searcher はIndexのうちAdapterが使う部分。
 type Searcher interface {
@@ -41,23 +46,33 @@ type Deletions interface {
 
 // Adapter は検索だけに応える読み取り専用のNostrリレー。
 type Adapter struct {
-	idx   Searcher
-	del   Deletions
-	conns atomic.Int64
+	idx     Searcher
+	del     Deletions
+	site    func() *site
+	conns   atomic.Int64
+	clients clients
+	slots   chan struct{}
 }
 
-func NewAdapter(idx Searcher, del Deletions) *Adapter { return &Adapter{idx: idx, del: del} }
+func NewAdapter(idx Searcher, del Deletions, info func() *site) *Adapter {
+	if info == nil {
+		info = func() *site { return &site{} }
+	}
+	return &Adapter{idx: idx, del: del, site: info, slots: make(chan struct{}, maxSearches)}
+}
 
 func (a *Adapter) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if !strings.EqualFold(r.Header.Get("Upgrade"), "websocket") {
 		w.Header().Set("Access-Control-Allow-Origin", "*")
 		if strings.Contains(r.Header.Get("Accept"), "application/nostr+json") {
 			w.Header().Set("Content-Type", "application/nostr+json")
-			_ = json.NewEncoder(w).Encode(map[string]any{
+			info := map[string]any{
 				"name": "nomi", "description": "Full-text search for kind 1 (NIP-50). Read only.",
 				"software": "https://github.com/ocknamo/nomi", "supported_nips": []int{1, 9, 11, 40, 50},
 				"limitation": map[string]any{"max_limit": maxLimit, "default_limit": defaultLimit, "max_filters": maxFilters, "restricted_writes": true},
-			})
+			}
+			a.site().describe(info)
+			_ = json.NewEncoder(w).Encode(info)
 			return
 		}
 		fmt.Fprintln(w, "nomi: NIP-50 search relay. Connect with a Nostr client.")
@@ -69,6 +84,12 @@ func (a *Adapter) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer a.conns.Add(-1)
+	limiter, leave := a.clients.join(visitor(r))
+	if limiter == nil {
+		http.Error(w, "too many connections from you", http.StatusTooManyRequests)
+		return
+	}
+	defer leave()
 	// リレーはどのWebクライアントからも使われるため、Originは制限しない。
 	ws, err := websocket.Accept(w, r, &websocket.AcceptOptions{InsecureSkipVerify: true})
 	if err != nil {
@@ -76,10 +97,10 @@ func (a *Adapter) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	defer ws.CloseNow()
 	ws.SetReadLimit(128 << 10)
-	a.serve(r.Context(), ws)
+	a.serve(r.Context(), ws, limiter)
 }
 
-func (a *Adapter) serve(ctx context.Context, ws *websocket.Conn) {
+func (a *Adapter) serve(ctx context.Context, ws *websocket.Conn, limiter *rate.Limiter) {
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	go func() { // 応答しない接続を切る
@@ -102,7 +123,6 @@ func (a *Adapter) serve(ctx context.Context, ws *websocket.Conn) {
 		defer done()
 		return ws.Write(wctx, websocket.MessageText, b)
 	}
-	limiter := rate.NewLimiter(reqPerSec, reqBurst)
 	for {
 		_, msg, err := ws.Read(ctx)
 		if err != nil || limiter.Wait(ctx) != nil {
@@ -165,9 +185,13 @@ func (a *Adapter) req(ctx context.Context, sub string, raw []json.RawMessage, se
 		if f.empty {
 			continue
 		}
+		if !a.enter(ctx) {
+			return send("CLOSED", sub, "rate-limited: the server is busy, try again later")
+		}
 		sctx, cancel := context.WithTimeout(ctx, searchTimeout)
 		evs, err := a.search(sctx, f, time.Now())
 		cancel()
+		<-a.slots
 		if err != nil {
 			log.Printf("search: %v", err)
 			return send("CLOSED", sub, "error: search failed")
@@ -183,6 +207,19 @@ func (a *Adapter) req(ctx context.Context, sub string, raw []json.RawMessage, se
 		}
 	}
 	return send("EOSE", sub)
+}
+
+// enter は検索の順番を待つ。取れたら、終わったあとでslotsから1つ取り出す。
+func (a *Adapter) enter(ctx context.Context) bool {
+	t := time.NewTimer(searchWait)
+	defer t.Stop()
+	select {
+	case a.slots <- struct{}{}:
+		return true
+	case <-t.C:
+	case <-ctx.Done():
+	}
+	return false
 }
 
 type filter struct {
@@ -260,8 +297,10 @@ func (a *Adapter) search(ctx context.Context, f *filter, now time.Time) ([]*Even
 	texts := map[string]bool{}
 	perAuthor := map[string]int{}
 	size := f.limit * 2
+	info, q := a.site(), f.Query
+	q.NotAuthors = info.hiddenAuthors
 	for round := range maxRounds {
-		hits, err := a.idx.Search(ctx, f.Query, round*size, size)
+		hits, err := a.idx.Search(ctx, q, round*size, size)
 		if err != nil {
 			return nil, err
 		}
@@ -276,7 +315,7 @@ func (a *Adapter) search(ctx context.Context, f *filter, now time.Time) ([]*Even
 			}
 			text := Normalize(e.Content)
 			// 2-gramのANDは「東京 京都」を「東京都」に一致させるため、本文で確かめる。
-			if !ContainsAll(text, f.Terms) || e.Expired(now) || texts[text] {
+			if !ContainsAll(text, f.Terms) || e.Expired(now) || texts[text] || info.hides(e.ID, e.PubKey) {
 				continue
 			}
 			if len(f.Authors) == 0 && perAuthor[e.PubKey] >= maxPerAuthor {

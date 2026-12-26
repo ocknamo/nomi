@@ -15,11 +15,13 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/coder/websocket"
 	"github.com/nbd-wtf/go-nostr"
+	"github.com/nbd-wtf/go-nostr/nip19"
 )
 
 var keyA, keyB = nostr.GeneratePrivateKey(), nostr.GeneratePrivateKey()
@@ -395,7 +397,7 @@ func TestSearchFiltersAndRefills(t *testing.T) {
 	}
 	hits = append(hits, signed(t, keyA, 1, "猫 最後"))
 	b := signed(t, keyB, 1, "")
-	a := NewAdapter(&fakeSearch{hits: hits}, fakeDel{del.ID + del.PubKey: true, byOther.ID + b.PubKey: true})
+	a := NewAdapter(&fakeSearch{hits: hits}, fakeDel{del.ID + del.PubKey: true, byOther.ID + b.PubKey: true}, nil)
 
 	contents := func(f *filter) (out []string) {
 		evs, err := a.search(context.Background(), f, time.Now())
@@ -424,7 +426,7 @@ func TestSearchFiltersAndRefills(t *testing.T) {
 func TestAdapterProtocol(t *testing.T) {
 	ev := signed(t, keyA, 1, "ビットコイン <&>")
 	fs := &fakeSearch{hits: []*Event{ev}}
-	srv := httptest.NewServer(NewAdapter(fs, fakeDel{}))
+	srv := httptest.NewServer(NewAdapter(fs, fakeDel{}, nil))
 	defer srv.Close()
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
@@ -472,7 +474,7 @@ func TestAdapterProtocol(t *testing.T) {
 
 func TestWeb(t *testing.T) {
 	calls := 0
-	srv := httptest.NewServer(NewWeb(NewAdapter(&fakeSearch{}, fakeDel{}), func(context.Context) (webStats, error) {
+	srv := httptest.NewServer(NewWeb(NewAdapter(&fakeSearch{}, fakeDel{}, nil), func(context.Context) (webStats, error) {
 		calls++
 		return webStats{Notes: 7, Rebuilding: -1, Relays: []relayState{{progress: progress{"wss://a", 1, 2}, Enabled: true}}}, nil
 	}, nil))
@@ -488,7 +490,7 @@ func TestWeb(t *testing.T) {
 		b, _ := io.ReadAll(res.Body)
 		return res.StatusCode, res.Header, string(b)
 	}
-	for path, want := range map[string]string{"/": "text/html", "/app.js": "text/javascript", "/style.css": "text/css", "/icon.svg": "image/svg+xml", "/settings/": "text/html", "/settings/settings.js": "text/javascript"} {
+	for path, want := range map[string]string{"/": "text/html", "/app.js": "text/javascript", "/style.css": "text/css", "/icon.svg": "image/svg+xml", "/settings/": "text/html", "/settings/settings.js": "text/javascript", "/robots.txt": "text/plain"} {
 		code, h, _ := get(path, "*/*")
 		if code != 200 || !strings.HasPrefix(h.Get("Content-Type"), want) || h.Get("Content-Security-Policy") != webCSP {
 			t.Errorf("%s: %d %v", path, code, h)
@@ -514,4 +516,179 @@ func TestWeb(t *testing.T) {
 		t.Fatal(err)
 	}
 	ws.CloseNow()
+}
+
+func TestHiddenAndContact(t *testing.T) {
+	spam, ok1, ok2, bad := signed(t, keyA, 1, "猫 宣伝"), signed(t, keyB, 1, "猫 1"), signed(t, keyB, 1, "猫 2"), signed(t, keyB, 1, "猫 消してほしい")
+	npub, _ := nip19.EncodePublicKey(spam.PubKey)
+	note, _ := nip19.EncodeNote(bad.ID)
+	nevent, _ := nip19.EncodeEvent(bad.ID, nil, bad.PubKey)
+	nprofile, _ := nip19.EncodeProfile(spam.PubKey, []string{"wss://a"})
+
+	// 書き方の違いを揃える。
+	got, err := checkHidden([]string{" " + npub, "", "nostr:" + nprofile, "https://njump.me/" + nevent, note, strings.ToUpper(bad.ID)})
+	if want := []string{npub, note, bad.ID}; err != nil || !slices.Equal(got, want) {
+		t.Errorf("checkHidden = %v (%v), want %v", got, err, want)
+	}
+	for _, s := range []string{"abc", "npub1xyz", "https://example.com/", "nsec1vl029mgpspedva04g90vltkh6fvh240zqtv9k0t9af8935ke9laqsnlfe5"} {
+		if _, err := checkHidden([]string{s}); err == nil {
+			t.Errorf("%s was accepted", s)
+		}
+	}
+	if _, err := checkContact("a\nb"); err == nil {
+		t.Error("a two-line contact was accepted")
+	}
+
+	fs := &fakeSearch{hits: []*Event{spam, ok1, bad, ok2}}
+	info := &site{}
+	a := NewAdapter(fs, fakeDel{}, func() *site { return info })
+	search := func() (out []string) {
+		evs, err := a.search(context.Background(), &filter{Query: Query{Terms: []string{"猫"}}, limit: 10}, time.Now())
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, e := range evs {
+			out = append(out, e.Content)
+		}
+		return out
+	}
+	if got := search(); len(got) != 4 {
+		t.Errorf("before hiding: %q", got)
+	}
+	info = newSite(settings{Hidden: []string{npub, note}})
+	if got, want := search(), []string{"猫 1", "猫 2"}; !slices.Equal(got, want) {
+		t.Errorf("after hiding: %q, want %q", got, want)
+	}
+	// 隠した投稿者の投稿で候補が埋まらないよう、検索の条件でも除く。
+	if !slices.Equal(fs.last.NotAuthors, []string{spam.PubKey}) {
+		t.Errorf("NotAuthors = %v", fs.last.NotAuthors)
+	}
+
+	for contact, want := range map[string][2]any{
+		"": {nil, nil}, "a@example.com": {"mailto:a@example.com", nil}, "https://example.com/c": {"https://example.com/c", nil}, npub: {"nostr:" + npub, spam.PubKey},
+	} {
+		m := map[string]any{}
+		newSite(settings{Contact: contact}).describe(m)
+		if m["contact"] != want[0] || m["pubkey"] != want[1] {
+			t.Errorf("contact %q: %v, want %v", contact, m, want)
+		}
+	}
+}
+
+type slowSearch struct{ running, most atomic.Int64 }
+
+func (s *slowSearch) Search(ctx context.Context, _ Query, _, _ int) ([]Hit, error) {
+	n := s.running.Add(1)
+	defer s.running.Add(-1)
+	for m := s.most.Load(); n > m && !s.most.CompareAndSwap(m, n); m = s.most.Load() {
+	}
+	return nil, sleep(ctx, 150*time.Millisecond)
+}
+
+// 公開したときに、混雑や1人の使いすぎで全体が止まらないようにする。
+func TestPublicLimits(t *testing.T) {
+	wait := searchWait
+	defer func() { searchWait = wait }()
+	searchWait = 250 * time.Millisecond
+	slow := &slowSearch{}
+	srv := httptest.NewServer(NewWeb(NewAdapter(slow, fakeDel{}, nil), func(context.Context) (webStats, error) {
+		return webStats{FreeBytes: 9, Contact: "npub1"}, nil
+	}, nil))
+	defer srv.Close()
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+	dial := func(ip string) (*websocket.Conn, int) {
+		h := http.Header{}
+		if ip != "" {
+			h.Set("CF-Connecting-IP", ip)
+		}
+		ws, res, err := websocket.Dial(ctx, srv.URL, &websocket.DialOptions{HTTPHeader: h})
+		if err != nil {
+			return nil, res.StatusCode
+		}
+		return ws, 101
+	}
+	// 同時に動く検索は上限までで、待ちきれなければ断る。
+	var wg sync.WaitGroup
+	var done, busy atomic.Int64
+	for i := range 20 {
+		wg.Go(func() {
+			ws, _ := dial(fmt.Sprintf("192.0.2.%d", i))
+			defer ws.CloseNow()
+			_ = ws.Write(ctx, websocket.MessageText, []byte(`["REQ","s",{"search":"猫"}]`))
+			_, b, err := ws.Read(ctx)
+			switch {
+			case err != nil:
+				t.Error(err)
+			case string(b) == `["EOSE","s"]`:
+				done.Add(1)
+			case strings.HasPrefix(string(b), `["CLOSED","s","rate-limited:`):
+				busy.Add(1)
+			default:
+				t.Errorf("got %s", b)
+			}
+		})
+	}
+	wg.Wait()
+	if slow.most.Load() != maxSearches || done.Load() < maxSearches || busy.Load() == 0 || done.Load()+busy.Load() != 20 {
+		t.Errorf("at once %d, done %d, busy %d", slow.most.Load(), done.Load(), busy.Load())
+	}
+	// 1人の訪問者の接続は上限まで。IPv6は/64でまとめ、ほかの人とLAN内には影響しない。
+	for i := range maxPerClient {
+		ws, code := dial(fmt.Sprintf("2001:db8:1:2::%x", i+1))
+		if code != 101 {
+			t.Fatalf("connection %d: %d", i, code)
+		}
+		defer ws.CloseNow()
+	}
+	if _, code := dial("2001:db8:1:2:ffff::1"); code != 429 {
+		t.Errorf("one too many: %d", code)
+	}
+	for _, ip := range []string{"2001:db8:1:3::1", ""} {
+		if ws, code := dial(ip); code != 101 {
+			t.Errorf("%q: %d", ip, code)
+		} else {
+			ws.CloseNow()
+		}
+	}
+
+	get := func(path, ip string) (int, string) {
+		req, _ := http.NewRequest("GET", srv.URL+path, nil)
+		if ip != "" {
+			req.Header.Set("CF-Connecting-IP", ip)
+		}
+		res, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer res.Body.Close()
+		b, _ := io.ReadAll(res.Body)
+		return res.StatusCode, string(b)
+	}
+	// 外からは、転送先を間違えていても設定に触れない。
+	for _, p := range []string{"/settings", "/settings/", "/Settings/config", "/settings/config", "/x/%2e%2e/settings/config", "//settings/config"} {
+		if code, _ := get(p, "192.0.2.1"); code != 403 {
+			t.Errorf("%s from outside: %d", p, code)
+		}
+	}
+	if code, _ := get("/settings/", ""); code != 200 {
+		t.Errorf("/settings/ from the LAN: %d", code)
+	}
+	if _, b := get("/stats", "192.0.2.1"); !strings.Contains(b, `"free_bytes":0`) || !strings.Contains(b, `"public":true`) || !strings.Contains(b, `"contact":"npub1"`) {
+		t.Errorf("/stats from outside: %s", b)
+	}
+	if _, b := get("/stats", ""); !strings.Contains(b, `"free_bytes":9`) || strings.Contains(b, "public") {
+		t.Errorf("/stats from the LAN: %s", b)
+	}
+}
+
+func TestClientsForgotten(t *testing.T) {
+	var c clients
+	for i := range 2*maxConns + 10 {
+		_, leave := c.join(fmt.Sprint(i))
+		leave()
+	}
+	if len(c.seen) > 2*maxConns {
+		t.Errorf("remembering %d visitors", len(c.seen))
+	}
 }

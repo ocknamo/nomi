@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>取り込みの設定 - nomi</title>
+<title>設定 - nomi</title>
 <link rel="icon" href="../icon.svg" type="image/svg+xml">
 <link rel="stylesheet" href="../style.css">
 </head>
@@ -11,7 +11,7 @@
 <header>
   <div class="in">
     <h1><a href="../">nomi</a></h1>
-    <h2>取り込みの設定</h2>
+    <h2>設定</h2>
   </div>
 </header>
 <main class="in settings">
@@ -27,6 +27,12 @@
       <input id="url" type="text" inputmode="url" placeholder="wss://relay.example.com" autocomplete="off" autocapitalize="off" spellcheck="false">
       <button id="add" type="button">足す</button>
     </div>
+    <h3><label for="contact">連絡先</label></h3>
+    <input id="contact" class="field" type="text" placeholder="npub1… またはメールアドレス、URL" autocomplete="off" autocapitalize="off" spellcheck="false">
+    <p class="note">検索画面の下に、誰でも見える形で表示します。投稿を消してほしい人が連絡できるように、公開するなら書いておきます。空にすると表示しません。</p>
+    <h3><label for="hidden">検索結果に出さない投稿と投稿者</label></h3>
+    <textarea id="hidden" class="field" placeholder="npub1…&#10;https://njump.me/nevent1…" autocomplete="off" autocapitalize="off" spellcheck="false"></textarea>
+    <p class="note">1行に1つ、投稿者(npub)か投稿(note、nevent)を書きます。検索結果の「開く」のリンクも貼れます。手元のデータからは消えません。</p>
     <button id="save" disabled>保存する</button>
     <p id="status" role="status"></p>
   </form>

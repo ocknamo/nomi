@@ -53,6 +53,8 @@ mark { background: var(--hit); color: inherit; padding-inline: 1px; }
 #results.busy { opacity: .45; }
 @media (max-width: 480px) { #go { padding: 0 16px; } }
 
+main > #contact { margin-top: 32px; padding-top: 12px; border-top: 1px solid var(--rule); overflow-wrap: anywhere; }
+
 /* 設定 */
 h2 { font-size: 20px; line-height: 1.3; margin: 0; }
 .settings { padding-top: 18px; }
@@ -70,5 +72,8 @@ h3 { font-size: 16px; line-height: 1.5; margin: 0 0 6px; }
 .add input:focus { outline: none; }
 .add:focus-within, input[type=checkbox]:focus-visible { outline: 3px solid var(--key); outline-offset: 2px; }
 .add button { flex: none; border: 0; border-left: 2px solid var(--key); padding: 0 18px; background: none; font-weight: 700; }
+.field { width: 100%; padding: 10px 12px; border: 2px solid var(--key); border-radius: 0; background: var(--box); color: inherit; font: inherit; overflow-wrap: anywhere; }
+.field:focus { outline: 3px solid var(--key); outline-offset: 2px; }
+textarea.field { min-height: 7em; resize: vertical; font-size: 14px; }
 #save { width: 100%; min-height: 52px; border: 0; background: var(--key); color: var(--keyink); font-weight: 700; }
 #save:disabled { opacity: .45; cursor: default; }

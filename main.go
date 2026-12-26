@@ -226,13 +226,13 @@ func serve(ctx context.Context, data string, idx *Index) error {
 		return fmt.Errorf("NOMI_BACKFILL: %w", err)
 	}
 	return ingest(ctx, data, idx, func(ctx context.Context, g *Ingestor, repair func(context.Context) (int64, error)) error {
-		col, err := NewCollector(g, data, settings{relays(), target})
+		col, err := NewCollector(g, data, settings{Relays: relays(), Target: target})
 		if err != nil {
 			return err
 		}
 		srv := &http.Server{
 			Addr:              env("NOMI_LISTEN", "127.0.0.1:7777"),
-			Handler:           NewWeb(NewAdapter(idx, g.kv), statsOf(data, idx, col), col),
+			Handler:           NewWeb(NewAdapter(idx, g.kv, col.site.Load), statsOf(data, idx, col), col),
 			ReadHeaderTimeout: 10 * time.Second,
 		}
 		ctx, cancel := context.WithCancel(ctx)

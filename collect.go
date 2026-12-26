@@ -13,6 +13,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 )
 
 // 1リレーにつき接続を1本張るため、選べる数を抑える。
@@ -27,6 +28,9 @@ func settingsFile(data string) string { return filepath.Join(data, "settings.jso
 type settings struct {
 	Relays []string `json:"relays"`
 	Target int64    `json:"target"` // 索引がこの件数になるまで過去へ遡る。0なら遡らない
+
+	Contact string   `json:"contact"` // 公開するときに見せる連絡先
+	Hidden  []string `json:"hidden"`  // 検索結果に出さない投稿と投稿者
 }
 
 // loadSettings は画面で保存した設定を返す。まだ保存していなければfallbackを使う。
@@ -50,7 +54,15 @@ func (s settings) check() (settings, error) {
 		return s, fmt.Errorf("集める件数は0から%d億件までです", maxTarget/100_000_000)
 	}
 	urls, err := checkRelays(s.Relays)
-	return settings{urls, s.Target}, err
+	if err != nil {
+		return s, err
+	}
+	contact, err := checkContact(s.Contact)
+	if err != nil {
+		return s, err
+	}
+	hidden, err := checkHidden(s.Hidden)
+	return settings{urls, s.Target, contact, hidden}, err
 }
 
 // checkRelays はURLの書き方を揃え、重複を除く。
@@ -86,6 +98,7 @@ type Collector struct {
 	ctx  context.Context // Startするまでと、Stopした後はnil
 	base int64           // Startしたときの件数
 	jobs map[string]*job
+	site atomic.Pointer[site]
 }
 
 type job struct {
@@ -95,7 +108,9 @@ type job struct {
 
 func NewCollector(g *Ingestor, data string, fallback settings) (*Collector, error) {
 	set, err := loadSettings(data, fallback)
-	return &Collector{g: g, data: data, set: set, jobs: map[string]*job{}}, err
+	c := &Collector{g: g, data: data, set: set, jobs: map[string]*job{}}
+	c.site.Store(newSite(set))
+	return c, err
 }
 
 // Start は集め始める。haveは、いま索引にある件数。
@@ -137,6 +152,7 @@ func (c *Collector) Save(set settings) error {
 		keep = nil // 件数は接続の途中で変えられないため、つなぎ直す
 	}
 	c.set = set
+	c.site.Store(newSite(set))
 	c.stopExcept(keep)
 	c.apply()
 	return nil

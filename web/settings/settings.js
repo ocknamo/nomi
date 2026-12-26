@@ -54,6 +54,8 @@ function show(s) {
   const urls = new Set([...Object.keys(KNOWN), ...boxes().map((b) => b.value), ...s.relays]);
   $("list").replaceChildren(...[...urls].map((u) => row(u, s.relays.includes(u))));
   showTarget(s.target);
+  $("contact").value = s.contact;
+  $("hidden").value = (s.hidden || []).join("\n");
   $("save").disabled = false;
 }
 
@@ -102,7 +104,12 @@ $("form").onsubmit = async (ev) => {
   $("save").disabled = true;
   say("保存しています…");
   try {
-    show(await call({ method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ relays, target: Number($("target").value) }) }));
+    show(await call({ method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({
+      relays,
+      target: Number($("target").value),
+      contact: $("contact").value,
+      hidden: $("hidden").value.split("\n"),
+    }) }));
     say(relays.length ? "保存しました。選んだ" + relays.length + "個のリレーから集めます。" : "保存しました。リレーを1つも選んでいないので、新着も含めて集めるのを止めました。");
   } catch (err) {
     say(err.message, true);

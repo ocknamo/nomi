@@ -57,7 +57,7 @@ func bench(ctx context.Context, x *Index, queryFile string, repeat int) error {
 		return err
 	}
 	fmt.Printf("%s: %d件、%.0f MB(%.0f B/件)\n", x.ID(), st.Docs, float64(st.Bytes)/1e6, ratio(int(st.Bytes), int(st.Docs)))
-	adapter := NewAdapter(x, noDeletions{})
+	adapter := NewAdapter(x, noDeletions{}, nil)
 	pass := func(n int, name string) error {
 		type timing struct {
 			q string
@@ -161,7 +161,7 @@ func eval(ctx context.Context, data string, kv *KV, base, queryFile string, toke
 func evalIndex(ctx context.Context, x *Index, qs []*evalQuery) ([]evalScore, []time.Duration, error) {
 	out := make([]evalScore, len(qs))
 	var lat []time.Duration
-	adapter := NewAdapter(x, noDeletions{})
+	adapter := NewAdapter(x, noDeletions{}, nil)
 	for i, q := range qs {
 		f := &filter{Query: Query{Terms: q.terms}, limit: defaultLimit}
 		for r := range evalRepeats {
