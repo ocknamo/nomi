@@ -68,6 +68,15 @@ func NewWeb(relay http.Handler, stats func(context.Context) (webStats, error), c
 // configAPI は設定を返し、書き換える。
 func configAPI(c *Collector) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		// umbrelOSは /settings/* の変更にログインを課すが、2.1.0未満のapp-proxyは
+		// 復号前の生パスでブラックリストを照合するため、/%73ettings/config のような
+		// 別表記はログインを素通りしてここへ届く。r.URL.Pathは復号済みなので、
+		// 正規表記以外は提供しない。どの版でもプロキシがブラックリストに載せる
+		// /settings/config だけに応じることで、別表記による認証回避を防ぐ。
+		if r.URL.EscapedPath() != "/settings/config" {
+			http.NotFound(w, r)
+			return
+		}
 		switch r.Method {
 		case http.MethodGet:
 		case http.MethodPut:

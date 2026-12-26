@@ -272,7 +272,10 @@ func (a *Adapter) search(ctx context.Context, f *filter, now time.Time) ([]*Even
 			ids[h.ID] = true
 			e, err := ParseEvent([]byte(h.RawEvent))
 			if err != nil {
-				return nil, fmt.Errorf("stored event %s: %w", h.ID, err)
+				// 保存時のJSONマーシャルで不正なUTF-8がU+FFFDに展開され、取得時に
+				// maxEventBytesを超えることがある。この1件だけ飛ばし、検索全体は止めない。
+				log.Printf("search: skip stored event %s: %v", h.ID, err)
+				continue
 			}
 			text := Normalize(e.Content)
 			// 2-gramのANDは「東京 京都」を「東京都」に一致させるため、本文で確かめる。

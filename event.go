@@ -6,6 +6,7 @@ import (
 	"errors"
 	"strconv"
 	"time"
+	"unicode/utf8"
 
 	"github.com/nbd-wtf/go-nostr"
 )
@@ -49,6 +50,12 @@ func IDKey(id string) uint64 {
 
 // Valid はIDと署名、時刻の範囲を検証する。
 func (e *Event) Valid() bool {
+	// 不正なUTF-8を含む生イベントは、Quickwitへ投入する際のJSONマーシャルで
+	// U+FFFD(1バイト→3バイト)に展開され、取得時にmaxEventBytesを超えて壊れる。
+	// NostrのイベントはUTF-8のJSONなので、ここで弾いて索引と元データを汚さない。
+	if !utf8.Valid(e.Raw) {
+		return false
+	}
 	if e.CreatedAt < minCreatedAt || e.CreatedAt.Time().After(time.Now().Add(24*time.Hour)) {
 		return false
 	}
