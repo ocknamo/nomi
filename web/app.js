@@ -311,6 +311,27 @@ const refresh = () => { if (!read().q && !document.hidden) loadStats(); };
 setInterval(refresh, 10000);
 document.addEventListener("visibilitychange", refresh);
 
+// 開いているアドレスが、そのままリレーのURLになる。
+const relay = new URL("./", location.href);
+relay.protocol = relay.protocol === "https:" ? "wss:" : "ws:";
+relay.search = relay.hash = "";
+$("url").value = relay.href.replace(/\/$/, "");
+$("plain").hidden = relay.protocol === "wss:";
+$("url").onfocus = () => $("url").select();
+$("copy").onclick = async () => {
+  let ok = false;
+  try {
+    // LAN内のhttpではclipboardが使えないため、選択してコピーする。
+    if (navigator.clipboard) ok = await navigator.clipboard.writeText($("url").value).then(() => true);
+    else {
+      $("url").select();
+      ok = document.execCommand("copy");
+    }
+  } catch { /* 下で伝える */ }
+  $("copy").textContent = ok ? "コピーしました" : "長押しでコピー";
+  setTimeout(() => { $("copy").textContent = "コピー"; }, 2500);
+};
+
 $("form").onsubmit = (ev) => {
   ev.preventDefault();
   go({ ...read(), q: $("q").value.trim(), n: "" });

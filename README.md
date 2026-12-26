@@ -17,7 +17,7 @@ Nostrリレー ─→ nomi(取り込み) ─┬→ 元データ zstd圧縮JSONL 
 
 このリポジトリは、Umbrelのコミュニティアプリストアを兼ねる。App Storeの「Community App Stores」に `https://github.com/ocknamo/nomi` を追加し、nomiを入れる。
 
-- アプリを開くと検索画面が出る。Nostrクライアントには、検索リレーとして `ws://umbrel.local:7777` を登録する。
+- アプリを開くと検索画面が出る。Nostrクライアントには、検索リレーとして `ws://umbrel.local:7777` を登録する。いま開いているアドレスでのURLは、画面からコピーできる。
 - NostrクライアントはumbrelOSにログインできないため、認証をかけていない。**同じLANにいる人は誰でも検索できる。** 書き込みは受け付けない。
 - 最初は過去の投稿を100万件まで集める(約1GB)。件数と取り込むリレーは、画面の「取り込みの状態」から変えられる。設定の変更だけは、umbrelOSのログインが要る。
 - LANの外から使うときは、TailscaleやCloudflare Tunnelなどを前に置く。Cloudflare Tunnelのように誰でも届く形で公開するなら、認証も付ける。

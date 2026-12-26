@@ -39,6 +39,8 @@ services:
     environment:
       QW_CONFIG: /quickwit/config/nomi.yaml
       QW_DISABLE_TELEMETRY: "1"
+      # 既定では、検索した言葉がすべてログに残る。
+      RUST_LOG: warn
     volumes:
       - ${APP_DATA_DIR}/quickwit.yaml:/quickwit/config/nomi.yaml:ro
       - ${APP_DATA_DIR}/data/quickwit:/quickwit/qwdata

@@ -41,6 +41,13 @@
   <p id="status" role="status"></p>
   <div id="help">
     <p>空白で区切ると、すべての語を含む投稿を探します。ひらがな1文字からでも検索できます。</p>
+    <h2><label for="url">Nostrクライアントから検索する</label></h2>
+    <p class="note">次のURLを、検索用のリレー(NIP-50)として登録します。</p>
+    <div class="add">
+      <input id="url" type="text" readonly>
+      <button id="copy" type="button">コピー</button>
+    </div>
+    <p id="plain" class="note" hidden>https のサイトとして動くクライアントからは、このURL(ws://)につながりません。アプリとして入れたクライアントで使えます。</p>
     <details id="range" hidden><summary>取り込みの状態</summary><ul id="relays"></ul><p id="goal"></p><p id="free"></p><p><a href="settings/">集める件数とリレーを選ぶ</a></p></details>
   </div>
   <ol id="results"></ol>
