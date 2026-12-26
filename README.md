@@ -15,8 +15,6 @@ Nostrリレー ─→ nomi(取り込み) ─┬→ 元データ zstd圧縮JSONL 
 
 ## Umbrelで使う
 
-> Umbrel Homeの実機で動いている。検索の速さは実機では未測定。
-
 このリポジトリは、Umbrelのコミュニティアプリストアを兼ねる。App Storeの「Community App Stores」に `https://github.com/ocknamo/nomi` を追加し、nomiを入れる。
 
 - アプリを開くと検索画面が出る。Nostrクライアントには、検索リレーとして `ws://umbrel.local:7777` を登録する。
@@ -95,13 +93,13 @@ docker compose start nomi
 
 ## 1,000万件での測定(Phase 2)
 
-クラウドVM(4コア、Quickwitのメモリは8GBまで)でkind 1を1,003万件入れ、基準を満たした。Umbrel Homeの実機では未測定。詳細は [eval/phase2.md](eval/phase2.md)。
+Umbrel Homeの実機と、クラウドVM(4コア、Quickwitのメモリは8GBまで)の両方で、kind 1を約1,000万件入れて基準を満たした。詳細は [eval/phase2.md](eval/phase2.md)。
 
-| 項目 | 基準 | 結果 |
-| --- | --- | --- |
-| p95(OSのキャッシュを消した直後) | 1秒以下 | 76 ms |
-| p95(2巡目以降) | 1秒以下 | 23 ms |
-| 1件あたりの容量 | 7 KB以下 | 約0.8 KB |
+| 項目 | 基準 | Umbrel Home | クラウドVM |
+| --- | --- | --- | --- |
+| p95(1巡目) | 1秒以下 | 96 ms | 76 ms |
+| p95(2巡目以降) | 1秒以下 | 26 ms | 23 ms |
+| 1件あたりの容量 | 7 KB以下 | 索引は515 B。元データなどを含めて約0.8 KBの見込み | 約0.8 KB |
 
 ## まだないもの
 
