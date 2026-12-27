@@ -89,8 +89,8 @@ func (r *Rebuild) run(ctx context.Context, restoreKV bool) (notes int64, err err
 		return 0, err
 	}
 	err = r.each(ctx, func(line []byte) (*Event, error) {
-		e, err := ParseEvent(line)
-		if err != nil || e.Kind != 1 {
+		e, err := parseStored(line)
+		if err != nil || e.Kind != 1 || len(line) > maxEventBytes {
 			return nil, err
 		}
 		if done, ok := twice[IDKey(e.ID)]; ok {
@@ -160,7 +160,7 @@ func (r *Rebuild) restoreDeletions(ctx context.Context) error {
 		if !bytes.Contains(line, []byte(`"kind":5`)) { // 大半を占めるkind 1の解釈を省く
 			return nil, nil
 		}
-		e, err := ParseEvent(line)
+		e, err := parseStored(line)
 		if err != nil || e.Kind != 5 {
 			return nil, err
 		}
@@ -189,7 +189,7 @@ func (r *Rebuild) findRepeated(ctx context.Context) (map[uint64]bool, error) {
 		}
 		id, ok := quickID(line)
 		if !ok {
-			e, err := ParseEvent(line)
+			e, err := parseStored(line)
 			if err != nil {
 				return err
 			}

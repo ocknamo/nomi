@@ -465,7 +465,7 @@ func TestTargetSetting(t *testing.T) {
 	pages := func() int { relay.mu.Lock(); defer relay.mu.Unlock(); return len(relay.untils) }
 	// settled は、要求が止まるまで待って、集めた件数を返す。
 	settled := func() int64 {
-		for last := -1; last != pages() || last == 0; time.Sleep(400 * time.Millisecond) {
+		for last := -1; last != pages() || last == 0; time.Sleep(1200 * time.Millisecond) {
 			last = pages()
 		}
 		return g.Notes.Load()
@@ -608,5 +608,101 @@ func TestFindHole(t *testing.T) {
 		if got := findHole(c.until, c.times); got != c.want {
 			t.Errorf("findHole(%d, %v) = %d, want %d", c.until, c.times, got, c.want)
 		}
+	}
+}
+
+// 短い停止の穴埋めで空のページが返っても、取得済みにしない。
+func TestShortGapSurvivesEmptyPage(t *testing.T) {
+	fastRetry(t)
+	const hours = 6
+	relay := &fakeRelay{cap: 20, events: timeline(t, 700, hours*3600/50, 50), odd: map[int]string{2: "empty", 3: "empty"}}
+	rs := httptest.NewServer(relay)
+	defer rs.Close()
+	url := "ws" + strings.TrimPrefix(rs.URL, "http")
+	qs := httptest.NewServer(&fakeQuickwit{})
+	defer qs.Close()
+	idx, _ := NewIndex(qs.URL, Bigram)
+	dir := t.TempDir()
+	kv, err := OpenKV(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer kv.Close()
+	now := time.Now().Unix()
+	if err := kv.Commit(nil, []checkpoint{{'h', url, now - hours*3600 - 700}, {'l', url, 1}, {'c', url, 0}}); err != nil {
+		t.Fatal(err)
+	}
+	raw, _ := NewRawWriter(dir)
+	defer raw.Close()
+	g := NewIngestor(kv, raw, idx)
+	done := make(chan error, 1)
+	go func() { done <- g.Run(context.Background()) }()
+	ctx, cancel := context.WithCancel(context.Background())
+	stopped := make(chan struct{})
+	go func() { (&Relay{g: g, url: url, live: true}).Run(ctx); close(stopped) }()
+	for range 500 {
+		if hi, _, _ := kv.Checkpoint('h', url); hi >= now {
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	cancel()
+	<-stopped
+	close(g.in)
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+	if hi, _, _ := kv.Checkpoint('h', url); hi < now {
+		t.Errorf("the newer edge did not advance")
+	}
+	if n := g.Notes.Load(); n != 50 {
+		t.Errorf("collected %d of 50 notes", n)
+	}
+}
+
+// 固まったリレーからは自分から切る。ただし、こちらの保存が詰まっているだけなら切らない。
+func TestHungRelayIsDropped(t *testing.T) {
+	every, pong := pingEvery, pongTimeout
+	defer func() { pingEvery, pongTimeout = every, pong }()
+	pingEvery, pongTimeout = 50*time.Millisecond, 300*time.Millisecond
+	note := signedAt(t, time.Now().Unix(), 1, "新着")
+	for _, c := range []struct {
+		name  string
+		notes int // 固まる前に送る件数。保存側は1件も受け取らない
+		eose  bool
+		drop  bool
+	}{{"購読に応えない", 0, false, true}, {"購読した後に固まる", 0, true, true}, {"保存側が詰まっている", 50, false, false}} {
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			ws, err := websocket.Accept(w, r, nil)
+			if err != nil {
+				return
+			}
+			defer ws.CloseNow()
+			ctx := context.Background()
+			_, _, _ = ws.Read(ctx)
+			for range c.notes {
+				_ = ws.Write(ctx, websocket.MessageText, []byte(`["EVENT","live",`+string(note.Raw)+`]`))
+			}
+			if c.eose {
+				_ = ws.Write(ctx, websocket.MessageText, []byte(`["EOSE","live"]`))
+			}
+			time.Sleep(3 * time.Second) // 何も読まないため、pongも返さない
+		}))
+		kv, err := OpenKV(t.TempDir())
+		if err != nil {
+			t.Fatal(err)
+		}
+		g := &Ingestor{kv: kv, in: make(chan item, 5)}
+		ctx, cancel := context.WithTimeout(context.Background(), 1500*time.Millisecond)
+		began := time.Now()
+		err = (&Relay{g: g, url: "ws" + strings.TrimPrefix(srv.URL, "http"), live: true}).connect(ctx)
+		dropped := ctx.Err() == nil
+		cancel()
+		if dropped != c.drop {
+			t.Errorf("%s: dropped=%v after %v (%v), want %v", c.name, dropped, time.Since(began).Round(time.Millisecond), err, c.drop)
+		}
+		kv.Close()
+		srv.CloseClientConnections()
+		srv.Close()
 	}
 }

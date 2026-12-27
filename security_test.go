@@ -47,7 +47,7 @@ func TestSearchSkipsUnparseableHit(t *testing.T) {
 	bad := &Event{Raw: []byte(`{"id":"` + strings.Repeat("b", 64) + `","content":"` + strings.Repeat("x", maxEventBytes) + `"}`)}
 	bad.ID = strings.Repeat("b", 64)
 	a := NewAdapter(&fakeSearch{hits: []*Event{bad, good}}, fakeDel{}, nil)
-	evs, err := a.search(context.Background(), &filter{Query: Query{Terms: []string{"猫"}}, limit: 20}, time.Now())
+	evs, _, err := a.search(context.Background(), &filter{Query: Query{Terms: []string{"猫"}}, limit: 20}, time.Now())
 	if err != nil {
 		t.Fatalf("壊れた1件で検索全体が失敗した: %v", err)
 	}

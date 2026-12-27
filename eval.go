@@ -67,7 +67,7 @@ func bench(ctx context.Context, x *Index, queryFile string, repeat int) error {
 		for range n {
 			for _, q := range qs {
 				t := time.Now()
-				if _, err := adapter.search(ctx, &filter{Query: Query{Terms: q.terms}, limit: defaultLimit}, t); err != nil {
+				if _, _, err := adapter.search(ctx, &filter{Query: Query{Terms: q.terms}, limit: defaultLimit}, t); err != nil {
 					return fmt.Errorf("%s: %w", q.text, err)
 				}
 				ts = append(ts, timing{q.text, time.Since(t)})
@@ -166,7 +166,7 @@ func evalIndex(ctx context.Context, x *Index, qs []*evalQuery) ([]evalScore, []t
 		f := &filter{Query: Query{Terms: q.terms}, limit: defaultLimit}
 		for r := range evalRepeats {
 			t := time.Now()
-			evs, err := adapter.search(ctx, f, t)
+			evs, _, err := adapter.search(ctx, f, t)
 			if err != nil {
 				return nil, nil, fmt.Errorf("%s: %w", q.text, err)
 			}
@@ -233,7 +233,7 @@ func findTruth(data string, kv *KV, qs []*evalQuery) (int, error) {
 		wg.Go(func() {
 			for chunk := range chunks {
 				for _, line := range chunk {
-					e, err := ParseEvent(line)
+					e, err := parseStored(line)
 					if err != nil || e.Kind != 1 {
 						if err != nil {
 							mu.Lock()

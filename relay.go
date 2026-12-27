@@ -30,6 +30,9 @@ var (
 	pagePause = time.Second
 	// リレーがこの時間だけ何も返さなければ、そのページをいったん諦める。
 	pageTimeout = time.Minute
+	// 接続を確かめる間隔と、応えを待つ時間。
+	pingEvery   = 30 * time.Second
+	pongTimeout = time.Minute
 	// 続けて失敗するあいだ、待ち時間を倍にしていく。
 	reconnectWait = backoff{first: 5 * time.Second, max: 15 * time.Minute}
 	rejectedWait  = backoff{first: time.Minute, max: 30 * time.Minute}
@@ -55,6 +58,9 @@ type relayConn struct {
 	url   string
 	ws    *websocket.Conn
 	pages int
+
+	received atomic.Int64 // 受け取ったメッセージの数
+	busy     atomic.Bool  // 受け取ったものを保存側に渡すのを待っている
 
 	mu   sync.Mutex
 	subs map[string]*subscription
@@ -110,8 +116,29 @@ func (c *relayConn) read(ctx context.Context) error {
 		if err != nil {
 			return err
 		}
-		if err := c.dispatch(b); err != nil {
+		c.received.Add(1)
+		c.busy.Store(true)
+		err = c.dispatch(b)
+		c.busy.Store(false)
+		if err != nil {
 			return err
+		}
+	}
+}
+
+// ping は、相手が応えるまで待つ。pongTimeoutの間、何も届かなければエラーを返す。
+// こちらの保存が詰まっている間はpongも読めないため、相手が応えないとはみなさない。
+func (c *relayConn) ping(ctx context.Context) error {
+	for {
+		before := c.received.Load()
+		pctx, cancel := context.WithTimeout(ctx, pongTimeout)
+		err := c.ws.Ping(pctx)
+		cancel()
+		if err == nil || ctx.Err() != nil || !errors.Is(err, context.DeadlineExceeded) {
+			return err
+		}
+		if !c.busy.Load() && c.received.Load() == before {
+			return fmt.Errorf("%vの間、何も届かない", pongTimeout)
 		}
 	}
 }
@@ -283,7 +310,9 @@ func (r *Relay) connect(ctx context.Context) error {
 	errc := make(chan error, 3)
 	var wg sync.WaitGroup
 	run := func(f func() error) { wg.Go(func() { errc <- f() }) }
+	caughtUp := make(chan struct{}) // 止まっていた間の分を埋め終えたら閉じる
 	run(func() error { return c.read(ctx) })
+	run(func() error { return r.keepAlive(ctx, c, caughtUp) })
 	run(func() error {
 		if err := r.begin(ctx); err != nil {
 			return err
@@ -292,7 +321,7 @@ func (r *Relay) connect(ctx context.Context) error {
 			if err := r.follow(ctx, c); err != nil {
 				return err
 			}
-			run(func() error { return r.keepAlive(ctx, c) })
+			close(caughtUp)
 		}
 		if err := r.recheck(ctx, c); err != nil {
 			return err
@@ -381,28 +410,36 @@ func (r *Relay) follow(ctx context.Context, c *relayConn) error {
 	return nil
 }
 
-// keepAlive は接続を確かめながら、新しい端のチェックポイントを進め続ける。
-func (r *Relay) keepAlive(ctx context.Context, c *relayConn) error {
-	c.mu.Lock()
-	live := c.subs["live"]
-	c.mu.Unlock()
+// keepAlive は接続を確かめ続ける。止まっていた間の分を埋め終えたら、
+// 新しい端のチェックポイントも進める。
+func (r *Relay) keepAlive(ctx context.Context, c *relayConn, caughtUp <-chan struct{}) error {
+	waiting, live := caughtUp, (*subscription)(nil)
 	for {
 		now := time.Now().Unix()
-		if err := c.ws.Ping(ctx); err != nil {
+		if err := c.ping(ctx); err != nil {
 			return err
 		}
-		select {
-		case err := <-live.end:
-			if err != nil {
+		if live != nil {
+			select {
+			case err := <-live.end:
+				if err != nil {
+					return err
+				}
+			default:
+			}
+			if err := push(ctx, r.g.in, item{cp: &checkpoint{'h', r.url, now}}); err != nil {
 				return err
 			}
-		default:
 		}
-		if err := push(ctx, r.g.in, item{cp: &checkpoint{'h', r.url, now}}); err != nil {
-			return err
-		}
-		if err := sleep(ctx, 30*time.Second); err != nil {
-			return err
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-time.After(pingEvery):
+		case <-waiting:
+			waiting = nil // 閉じたチャネルを何度も受け取らないようにする
+			c.mu.Lock()
+			live = c.subs["live"]
+			c.mu.Unlock()
 		}
 	}
 }
@@ -453,8 +490,9 @@ func (r *Relay) pageBack(ctx context.Context, c *relayConn, kinds []int, sp *spa
 			return err
 		}
 		if len(p.times) == 0 {
-			// 一時的に空が返ることもあるため、長い期間を終わりとみなす前に確かめる。
-			if empty++; empty < 3 && sp.to-sp.from > 86400 {
+			// 一時的に空が返ることもあるため、もう投稿がないとみなす前に確かめる。
+			// 短い穴埋めでも省かない。取得済みと記録すると、二度と取り直さないため。
+			if empty++; empty < 3 {
 				if err := sleep(ctx, 10*pagePause); err != nil {
 					return err
 				}

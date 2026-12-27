@@ -30,6 +30,8 @@ services:
       NOMI_BACKFILL: ${NOMI_BACKFILL:-0}
       # mem_limitに達する前に、Goがメモリを回収するようにする。
       GOMEMLIMIT: 850MiB
+    # 受け取り済みの投稿を保存し終えてから止まるようにする。
+    stop_grace_period: 1m
     volumes:
       - ./data/nomi:/data
     mem_limit: 1g

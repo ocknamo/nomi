@@ -12,7 +12,8 @@ import (
 )
 
 const (
-	maxEventBytes = 256 << 10
+	// 1回の検索で最大200件を読むため、大きな投稿ばかりが当たるとメモリを使い切る。
+	maxEventBytes = 64 << 10
 	// Quickwitのunix_timestampが秒として解釈できる下限(1972-04-13)。
 	minCreatedAt = 72_057_595
 )
@@ -27,6 +28,11 @@ func ParseEvent(raw []byte) (*Event, error) {
 	if len(raw) > maxEventBytes {
 		return nil, errors.New("event too large")
 	}
+	return parseStored(raw)
+}
+
+// parseStored は、保存済みのイベントを解釈する。大きさの上限は後から下げたため、確かめない。
+func parseStored(raw []byte) (*Event, error) {
 	var buf bytes.Buffer
 	if err := json.Compact(&buf, raw); err != nil {
 		return nil, err

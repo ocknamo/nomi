@@ -56,4 +56,4 @@ td code{white-space:nowrap}.hint{display:none}
 @media(min-width:860px){.flow{grid-template-columns:minmax(0,4fr) minmax(0,6fr)}}
 @media(max-width:600px){.stack thead{display:none}.stack tr{display:grid;padding-block:12px;border-bottom:1.5px solid var(--line)}.stack td{display:flow-root;border:0;padding:3px 0 3px 7em}.stack td::before{content:attr(data-l);float:left;width:6.5em;margin-left:-7em;font-weight:600}}
 @media(prefers-reduced-motion:reduce){svg g{transition:none}}
-.w78{width:78%}.w100{width:100%}.w22{width:22%}.after{margin-top:12px}
+.w78{width:78%}.w100{width:100%}.w22{width:22%}.band .after{margin-top:16px}

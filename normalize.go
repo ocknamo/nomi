@@ -1,6 +1,7 @@
 package main
 
 import (
+	"crypto/sha256"
 	"regexp"
 	"strings"
 
@@ -71,3 +72,9 @@ func containsTerm(text, term string) bool {
 }
 
 func isAlnum(b byte) bool { return b >= 'a' && b <= 'z' || b >= '0' && b <= '9' }
+
+// textKey は、本文が同じ投稿を見分けるための値。大文字と小文字、空白の違いだけを無視する。
+// リンク先や引用だけが違う投稿は、別のものとして扱う。
+func textKey(content string) [32]byte {
+	return sha256.Sum256([]byte(strings.Join(strings.Fields(strings.ToLower(content)), " ")))
+}

@@ -17,23 +17,23 @@ import (
 )
 
 const (
-	defaultLimit  = 20
-	maxLimit      = 100
-	maxPerAuthor  = 10  // 1回の検索で同じ投稿者を返す上限(authors指定時は適用しない)
-	maxSearchLen  = 256 // 検索語の長さの上限(バイト)
-	maxListLen    = 500 // ids、authorsの要素数の上限
-	maxFilters    = 5
-	maxRounds     = 5 // 除外で件数が足りないときに追加取得する回数の上限
-	maxConns      = 1000
-	maxPerClient  = 10 // 1人の訪問者が同時に張れる接続
-	maxSearches   = 4  // 同時に動かす検索。Umbrel Homeのコア数に合わせている
-	reqPerSec     = 5
-	reqBurst      = 20
-	searchTimeout = 10 * time.Second
+	defaultLimit = 20
+	maxLimit     = 100
+	maxPerAuthor = 10  // 1回の検索で同じ投稿者を返す上限(authors指定時は適用しない)
+	maxSearchLen = 256 // 検索語の長さの上限(バイト)
+	maxListLen   = 500 // ids、authorsの要素数の上限
+	maxFilters   = 5
+	maxRounds    = 5 // 除外で件数が足りないときに追加取得する回数の上限
+	maxConns     = 1000
+	maxPerClient = 10 // 1人の訪問者が同時に張れる接続
+	maxSearches  = 4  // 同時に動かす検索。Umbrel Homeのコア数に合わせている
+	// 1人の訪問者が同時に動かせる検索。1人で全部の枠を使えないようにする。
+	slotsPerClient = 2
+	reqPerSec      = 5 // Quickwitへの問い合わせの数で数える
+	reqBurst       = 20
+	msgPerSec      = 50 // 検索しないメッセージも含めた、接続ごとの上限
+	searchTimeout  = 10 * time.Second
 )
-
-// 混んでいるときに、検索の順番を待つ時間。
-var searchWait = 3 * time.Second
 
 // Searcher はIndexのうちAdapterが使う部分。
 type Searcher interface {
@@ -52,13 +52,14 @@ type Adapter struct {
 	conns   atomic.Int64
 	clients clients
 	slots   chan struct{}
+	wait    time.Duration // 混んでいるときに、検索の順番を待つ時間
 }
 
 func NewAdapter(idx Searcher, del Deletions, info func() *site) *Adapter {
 	if info == nil {
 		info = func() *site { return &site{} }
 	}
-	return &Adapter{idx: idx, del: del, site: info, slots: make(chan struct{}, maxSearches)}
+	return &Adapter{idx: idx, del: del, site: info, slots: make(chan struct{}, maxSearches), wait: 3 * time.Second}
 }
 
 func (a *Adapter) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -84,8 +85,8 @@ func (a *Adapter) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer a.conns.Add(-1)
-	limiter, leave := a.clients.join(visitor(r))
-	if limiter == nil {
+	who, leave := a.clients.join(visitor(r))
+	if who == nil {
 		http.Error(w, "too many connections from you", http.StatusTooManyRequests)
 		return
 	}
@@ -97,10 +98,10 @@ func (a *Adapter) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	defer ws.CloseNow()
 	ws.SetReadLimit(128 << 10)
-	a.serve(r.Context(), ws, limiter)
+	a.serve(r.Context(), ws, who)
 }
 
-func (a *Adapter) serve(ctx context.Context, ws *websocket.Conn, limiter *rate.Limiter) {
+func (a *Adapter) serve(ctx context.Context, ws *websocket.Conn, who *client) {
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	go func() { // 応答しない接続を切る
@@ -123,12 +124,13 @@ func (a *Adapter) serve(ctx context.Context, ws *websocket.Conn, limiter *rate.L
 		defer done()
 		return ws.Write(wctx, websocket.MessageText, b)
 	}
+	messages := rate.NewLimiter(msgPerSec, 2*msgPerSec)
 	for {
 		_, msg, err := ws.Read(ctx)
-		if err != nil || limiter.Wait(ctx) != nil {
+		if err != nil || messages.Wait(ctx) != nil {
 			return
 		}
-		if err := a.handle(ctx, msg, send); err != nil {
+		if err := a.handle(ctx, who, msg, send); err != nil {
 			return
 		}
 	}
@@ -143,7 +145,7 @@ func encode(v any) ([]byte, error) {
 	return []byte(strings.TrimSuffix(sb.String(), "\n")), err
 }
 
-func (a *Adapter) handle(ctx context.Context, msg []byte, send func(...any) error) error {
+func (a *Adapter) handle(ctx context.Context, who *client, msg []byte, send func(...any) error) error {
 	var m []json.RawMessage
 	var typ string
 	if json.Unmarshal(msg, &m) != nil || len(m) < 2 || json.Unmarshal(m[0], &typ) != nil {
@@ -155,7 +157,7 @@ func (a *Adapter) handle(ctx context.Context, msg []byte, send func(...any) erro
 		if json.Unmarshal(m[1], &sub) != nil || sub == "" || len(sub) > 64 {
 			return send("NOTICE", "invalid: bad subscription id")
 		}
-		return a.req(ctx, sub, m[2:], send)
+		return a.req(ctx, who, sub, m[2:], send)
 	case "CLOSE": // 検索はEOSEで完結するため、閉じるものがない
 		return nil
 	case "EVENT":
@@ -168,7 +170,7 @@ func (a *Adapter) handle(ctx context.Context, msg []byte, send func(...any) erro
 	return send("NOTICE", "unsupported: "+typ)
 }
 
-func (a *Adapter) req(ctx context.Context, sub string, raw []json.RawMessage, send func(...any) error) error {
+func (a *Adapter) req(ctx context.Context, who *client, sub string, raw []json.RawMessage, send func(...any) error) error {
 	if len(raw) == 0 || len(raw) > maxFilters {
 		return send("CLOSED", sub, fmt.Sprintf("invalid: 1 to %d filters are required", maxFilters))
 	}
@@ -185,13 +187,21 @@ func (a *Adapter) req(ctx context.Context, sub string, raw []json.RawMessage, se
 		if f.empty {
 			continue
 		}
-		if !a.enter(ctx) {
+		if err := who.limiter.Wait(ctx); err != nil {
+			return err
+		}
+		leave := a.enter(ctx, who)
+		if leave == nil {
 			return send("CLOSED", sub, "rate-limited: the server is busy, try again later")
 		}
 		sctx, cancel := context.WithTimeout(ctx, searchTimeout)
-		evs, err := a.search(sctx, f, time.Now())
+		evs, rounds, err := a.search(sctx, f, time.Now())
 		cancel()
-		<-a.slots
+		leave()
+		// 取り直した分は、次の検索を待たせることで数える。
+		if rounds > 1 {
+			who.limiter.ReserveN(time.Now(), rounds-1)
+		}
 		if err != nil {
 			log.Printf("search: %v", err)
 			return send("CLOSED", sub, "error: search failed")
@@ -209,17 +219,25 @@ func (a *Adapter) req(ctx context.Context, sub string, raw []json.RawMessage, se
 	return send("EOSE", sub)
 }
 
-// enter は検索の順番を待つ。取れたら、終わったあとでslotsから1つ取り出す。
-func (a *Adapter) enter(ctx context.Context) bool {
-	t := time.NewTimer(searchWait)
+// enter は検索の順番を待ち、終わったあとに呼ぶ関数を返す。待ちきれなければnil。
+func (a *Adapter) enter(ctx context.Context, who *client) (leave func()) {
+	t := time.NewTimer(a.wait)
 	defer t.Stop()
 	select {
+	case who.slots <- struct{}{}:
+	case <-t.C:
+		return nil
+	case <-ctx.Done():
+		return nil
+	}
+	select {
 	case a.slots <- struct{}{}:
-		return true
+		return func() { <-a.slots; <-who.slots }
 	case <-t.C:
 	case <-ctx.Done():
 	}
-	return false
+	<-who.slots
+	return nil
 }
 
 type filter struct {
@@ -291,55 +309,72 @@ func contains(s []int, v int) bool {
 }
 
 // search は関連度順に、削除済み、期限切れ、重複を除いてlimit件まで集める。
-func (a *Adapter) search(ctx context.Context, f *filter, now time.Time) ([]*Event, error) {
-	var out []*Event
+// roundsは、Quickwitに問い合わせた回数。
+//
+// 同じ本文の投稿は1件にまとめ、古いほうを残す。後から写しただけの投稿で、
+// 元の投稿を検索結果から外せないようにするため。
+func (a *Adapter) search(ctx context.Context, f *filter, now time.Time) (out []*Event, rounds int, err error) {
 	ids := map[string]bool{}
-	texts := map[string]bool{}
+	texts := map[[32]byte]int{} // 本文のハッシュと、outの中の位置
 	perAuthor := map[string]int{}
 	size := f.limit * 2
 	info, q := a.site(), f.Query
 	q.NotAuthors = info.hiddenAuthors
-	for round := range maxRounds {
-		hits, err := a.idx.Search(ctx, q, round*size, size)
+	for rounds < maxRounds && len(out) < f.limit {
+		hits, err := a.idx.Search(ctx, q, rounds*size, size)
+		rounds++
 		if err != nil {
-			return nil, err
+			return nil, rounds, err
 		}
-		for _, h := range hits {
+		for i, h := range hits {
+			hits[i].RawEvent = "" // 調べ終えた分から、メモリを空けられるようにする
+			if err := ctx.Err(); err != nil {
+				return nil, rounds, err
+			}
 			if ids[h.ID] {
 				continue
 			}
 			ids[h.ID] = true
 			e, err := ParseEvent([]byte(h.RawEvent))
 			if err != nil {
-				// 保存時のJSONマーシャルで不正なUTF-8がU+FFFDに展開され、取得時に
-				// maxEventBytesを超えることがある。この1件だけ飛ばし、検索全体は止めない。
+				// 上限を下げる前に保存した大きな投稿など。この1件だけ飛ばし、検索全体は止めない。
 				log.Printf("search: skip stored event %s: %v", h.ID, err)
 				continue
 			}
-			text := Normalize(e.Content)
 			// 2-gramのANDは「東京 京都」を「東京都」に一致させるため、本文で確かめる。
-			if !ContainsAll(text, f.Terms) || e.Expired(now) || texts[text] || info.hides(e.ID, e.PubKey) {
+			if !ContainsAll(Normalize(e.Content), f.Terms) || e.Expired(now) || info.hides(e.ID, e.PubKey) {
 				continue
 			}
-			if len(f.Authors) == 0 && perAuthor[e.PubKey] >= maxPerAuthor {
+			text := textKey(e.Content)
+			at, copied := texts[text]
+			switch {
+			case copied && out[at].CreatedAt <= e.CreatedAt:
+				continue
+			case copied: // 古いほうに差し替える
+			case len(out) == f.limit:
+				continue // 残りは、差し替えのためだけに見る
+			case len(f.Authors) == 0 && perAuthor[e.PubKey] >= maxPerAuthor:
 				continue
 			}
 			deleted, err := a.del.Deleted(e.ID, e.PubKey)
 			if err != nil {
-				return nil, err
+				return nil, rounds, err
 			}
 			if deleted {
 				continue
 			}
-			texts[text] = true
 			perAuthor[e.PubKey]++
-			if out = append(out, e); len(out) == f.limit {
-				return out, nil
+			if copied {
+				perAuthor[out[at].PubKey]--
+				out[at] = e
+				continue
 			}
+			texts[text] = len(out)
+			out = append(out, e)
 		}
 		if len(hits) < size {
 			break
 		}
 	}
-	return out, nil
+	return out, rounds, nil
 }
