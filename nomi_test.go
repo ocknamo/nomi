@@ -78,9 +78,14 @@ func TestContainsAll(t *testing.T) {
 // fakeQuickwit は投入された文書を覚え、failの回数だけ503を返す。
 type fakeQuickwit struct {
 	sync.Mutex
-	docs    []doc
+	docs    []doc // 今のバージョンの索引
 	fail    int
-	noIndex bool // 索引がまだない
+	noIndex bool // 今のバージョンの索引がまだない
+
+	hasOld bool // バージョン1の索引がある
+	old    []doc
+	posts  int
+	refuse func(posts int) bool // trueなら、そのときの投入を断る
 }
 
 func (f *fakeQuickwit) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -91,16 +96,31 @@ func (f *fakeQuickwit) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(503)
 		return
 	}
+	docs := &f.docs
+	isOld := !strings.Contains(r.URL.Path, "-v2")
+	if isOld {
+		docs = &f.old
+	}
 	if !strings.HasSuffix(r.URL.Path, "/ingest") {
+		missing := f.noIndex
+		if isOld {
+			missing = !f.hasOld
+		}
 		switch {
-		case r.Method == "GET" && f.noIndex:
-			w.WriteHeader(404)
-		case r.Method == "POST":
+		case r.Method == "POST" && r.URL.Path == "/api/v1/indexes":
 			f.noIndex = false
+		case missing:
+			w.WriteHeader(404)
+		case r.Method == "DELETE" && isOld:
+			f.hasOld, f.old = false, nil
 		case r.Method == "DELETE":
 			f.noIndex, f.docs = true, nil
 		}
-		fmt.Fprint(w, `{}`)
+		fmt.Fprintf(w, `{"num_published_docs":%d}`, len(*docs))
+		return
+	}
+	if f.posts++; f.refuse != nil && f.refuse(f.posts) {
+		w.WriteHeader(400)
 		return
 	}
 	dec := json.NewDecoder(r.Body)
@@ -112,7 +132,9 @@ func (f *fakeQuickwit) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			w.WriteHeader(400)
 			return
 		}
-		f.docs = append(f.docs, d)
+		if r.URL.Query().Get("commit") == "" { // 待つためだけに入れる1件は数えない
+			*docs = append(*docs, d)
+		}
 	}
 	fmt.Fprint(w, `{}`)
 }
@@ -352,9 +374,9 @@ func TestFindRepeated(t *testing.T) {
 	raw.Close()
 	r := NewRebuild(dir, nil, nil)
 	r.files, _ = RawFiles(dir)
-	got, err := r.findRepeated(context.Background())
-	if err != nil {
-		t.Fatal(err)
+	got, lines, err := r.findRepeated(context.Background())
+	if err != nil || lines != 20002 {
+		t.Fatal(lines, err)
 	}
 	for _, i := range []int{7, 19999} {
 		id, _ := quickID(evs[i].Raw)
@@ -1441,5 +1463,265 @@ func TestMessagesInBothLanguages(t *testing.T) {
 		if !japanese.MatchString(ja) || japanese.MatchString(en) || strings.ContainsAny(ja+en, "[]|") || strings.Contains(ja+en, "%!") {
 			t.Errorf("%q / %q", ja, en)
 		}
+	}
+}
+
+// 時報のように数字だけ違うものは、同じ人の3回目から印を付ける。
+func TestRepeats(t *testing.T) {
+	r := newRepeats()
+	flags := func(e *Event) []string { return entries([]*Event{e}, r)[0].flags }
+	for i := range 5 {
+		want := []string(nil)
+		if i >= 2 {
+			want = []string{flagRepeat}
+		}
+		if got := flags(signed(t, keyA, 1, fmt.Sprintf("%d時をお知らせします", i))); !slices.Equal(got, want) {
+			t.Errorf("time signal %d: %q", i, got)
+		}
+	}
+	for i := range 5 { // 短いあいさつは、別の人どうしなら区別する
+		key := fmt.Sprintf("%064x", i+10)
+		if got := flags(signed(t, key, 1, "おはよう")); got != nil {
+			t.Errorf("greeting by author %d: %q", i, got)
+		}
+		got := flags(signed(t, key, 1, "いま話題のお得な情報はこちらからどうぞ"))
+		if want := i >= 2; slices.Contains(got, flagRepeat) != want {
+			t.Errorf("copied text by author %d: %q", i, got)
+		}
+	}
+	if got := flags(signed(t, keyB, 1, "転送", nostr.Tag{"proxy", "https://example.com/", "rss"})); !slices.Equal(got, []string{flagBridged}) {
+		t.Errorf("bridged: %q", got)
+	}
+	if got := entries([]*Event{signed(t, keyA, 1, "https://example.com/a.jpg"), signed(t, keyA, 5, "x")}, r); len(got) != 0 {
+		t.Errorf("%d notes that no search can find", len(got))
+	}
+	// 記憶を入れ替えても、直前までの分は覚えている。
+	r.n = repeatWindow
+	if got := flags(signed(t, keyA, 1, "9時をお知らせします")); !slices.Contains(got, flagRepeat) {
+		t.Error("forgot at the turn of the window")
+	}
+	wrong := 0
+	for i := range 20000 {
+		if r.seen(entry{Event: &Event{Event: nostr.Event{PubKey: "x", Content: fmt.Sprintf("%x", sha256.Sum256([]byte{byte(i), byte(i >> 8)}))}}, text: strings.Repeat("あ", i%7) + string(rune('一'+i))}) {
+			wrong++
+		}
+	}
+	if wrong > 5 {
+		t.Errorf("%d of 20000 different notes were taken for repeats", wrong)
+	}
+}
+
+// flagSearch は印の付いた索引のふりをする。
+type flagSearch struct {
+	docs    []doc
+	queries []Query
+}
+
+func (s *flagSearch) HasFlags() bool { return true }
+
+func (s *flagSearch) Search(_ context.Context, q Query, from, size int) (hits []Hit, err error) {
+	s.queries = append(s.queries, q)
+	has := func(d doc, flags []string) bool {
+		return slices.ContainsFunc(flags, func(f string) bool { return slices.Contains(d.Flags, f) })
+	}
+	for _, d := range s.docs {
+		if (len(q.Flags) == 0 || has(d, q.Flags)) && !has(d, q.NotFlags) {
+			hits = append(hits, Hit{ID: d.ID, RawEvent: d.RawEvent})
+		}
+	}
+	hits = hits[min(from, len(hits)):]
+	return hits[:min(size, len(hits))], nil
+}
+
+// くり返しは後回しにするが、見つからなくはしない。
+func TestRepeatsComeLast(t *testing.T) {
+	s := &flagSearch{}
+	var ids []string
+	add := func(e *Event, flags ...string) {
+		s.docs = append(s.docs, doc{ID: e.ID, RawEvent: string(e.Raw), Flags: flags})
+		ids = append(ids, e.ID)
+	}
+	for i := range 8 {
+		add(signed(t, keyB, 1, fmt.Sprint("猫の時報", i)), flagRepeat)
+	}
+	add(signed(t, keyA, 1, "猫の転送", nostr.Tag{"proxy", "x", "rss"}), flagBridged)
+	add(signed(t, keyA, 1, "猫だ"))
+	search := func(f *filter) (out []int) {
+		t.Helper()
+		s.queries = nil
+		f.Terms = []string{"猫"}
+		got, _, err := NewAdapter(s, fakeDel{}, nil).search(context.Background(), f, time.Now())
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, e := range got {
+			out = append(out, slices.Index(ids, e.ID))
+		}
+		return out
+	}
+	if got := search(&filter{limit: 2}); !slices.Equal(got, []int{8, 9}) || len(s.queries) != 1 {
+		t.Errorf("enough notes: %v in %d queries", got, len(s.queries))
+	}
+	if got := search(&filter{limit: 4, hideBridged: true}); !slices.Equal(got, []int{9, 0, 1, 2}) {
+		t.Errorf("filled up with repeats: %v", got)
+	}
+	if got := search(&filter{limit: 3, Query: Query{Authors: []string{"x"}}}); !slices.Equal(got, []int{0, 1, 2}) {
+		t.Errorf("one author: %v", got)
+	}
+}
+
+// 古い索引で検索を続けながら新しい索引を作り、できたら入れ替える。
+func TestRenewIndex(t *testing.T) {
+	retry := renewRetry
+	defer func() { renewRetry = retry }()
+	renewRetry = 5 * time.Millisecond
+	defer unwarn("renew")
+	const many = 3 * batchEvents // 3回に分けて入る
+	ctx := context.Background()
+	dir := t.TempDir()
+	raw, _ := NewRawWriter(dir)
+	var evs []*Event
+	for i := range many {
+		id := fmt.Sprintf("%x", sha256.Sum256([]byte{byte(i), byte(i >> 8), 1}))
+		evs = append(evs, &Event{Raw: fmt.Appendf(nil, `{"id":"%s","pubkey":"%064x","created_at":1700000000,"kind":1,"tags":[],"content":"昔の投稿%c","sig":""}`, id, i, rune('一'+i))})
+	}
+	if err := raw.Append(append(evs, evs[3])); err != nil {
+		t.Fatal(err)
+	}
+	raw.Close()
+	kv, err := OpenKV(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer kv.Close()
+	qw := &fakeQuickwit{hasOld: true, noIndex: true, old: make([]doc, many)}
+	srv := httptest.NewServer(qw)
+	defer srv.Close()
+	var free atomic.Uint64
+	// openは、起動し直したときと同じように始める。
+	open := func() *Ingestor {
+		t.Helper()
+		idx, _ := NewIndex(srv.URL, Bigram)
+		if created, err := idx.Ensure(ctx); err != nil || created || idx.ID() != "kind1-bigram" {
+			t.Fatalf("using %s, created = %v (%v)", idx.ID(), created, err)
+		}
+		w, _ := NewRawWriter(dir)
+		g := NewIngestor(kv, w, idx)
+		g.free = func() (uint64, error) { return free.Load(), nil }
+		if err := g.resumeRenewal(ctx); err != nil {
+			t.Fatal(err)
+		}
+		return g
+	}
+	live := func(g *Ingestor, text string) *Event {
+		t.Helper()
+		e := signed(t, keyA, 1, text)
+		if err := g.flush(ctx, []item{{raw: e.Raw}}); err != nil {
+			t.Fatal(err)
+		}
+		return e
+	}
+	count := func(id string) (old, now int) {
+		qw.Lock()
+		defer qw.Unlock()
+		for _, d := range qw.old {
+			if d.ID == id {
+				old++
+				if d.Flags != nil {
+					t.Error("the old index was given flags")
+				}
+			}
+		}
+		for _, d := range qw.docs {
+			if d.ID == id {
+				now++
+			}
+		}
+		return old, now
+	}
+
+	// 空きが足りなければ始めず、足りない分を知らせる。
+	g := open()
+	short, stop := context.WithTimeout(ctx, 50*time.Millisecond)
+	g.keepIndexCurrent(short, dir)
+	stop()
+	if w := currentWarnings(); len(w) != 1 || !strings.Contains(inLang(w[0], "en"), "about 5 GB more") || !qw.noIndex || g.renewing() {
+		t.Errorf("no room: warnings = %q", w)
+	}
+
+	// 途中で止まる。2回目の投入から先は断られる。
+	free.Store(renewFloor)
+	qw.posts, qw.refuse = 0, func(n int) bool { return n == 2 }
+	if err := g.renewIndex(ctx, dir); err == nil {
+		t.Fatal("the renewal went on past a failure")
+	}
+	qw.refuse = nil
+	if !g.idx.outdated() || len(qw.docs) != batchEvents {
+		t.Errorf("stopped with %d notes in the new index", len(qw.docs))
+	}
+	during := live(g, "入れ替え中に届いた")
+	if old, now := count(during.ID); old != 1 || now != 1 {
+		t.Errorf("during the renewal: %d in the old index, %d in the new", old, now)
+	}
+
+	// 起動し直すと続きから行う。それまでに届いた投稿も両方に入る。
+	g = open()
+	if !g.renewing() {
+		t.Error("the renewal was forgotten")
+	}
+	resumed := live(g, "起動し直した後に届いた")
+	g.keepIndexCurrent(ctx, dir)
+	if g.idx.outdated() || g.renewing() || qw.hasOld || renewed.Load() != -1 || len(currentWarnings()) != 0 {
+		t.Errorf("not finished: using %s, old index = %v, warnings = %q", g.idx.ID(), qw.hasOld, currentWarnings())
+	}
+	after := live(g, "入れ替えた後に届いた")
+	seen := map[string]int{}
+	for _, d := range qw.docs {
+		seen[d.ID]++
+	}
+	if len(seen) != many+3 || len(qw.docs) != many+3 {
+		t.Errorf("%d notes (%d different), want %d", len(qw.docs), len(seen), many+3)
+	}
+	for _, e := range []*Event{during, resumed, after} {
+		if seen[e.ID] != 1 {
+			t.Errorf("%s: %d times in the new index", e.Content, seen[e.ID])
+		}
+	}
+	idx, _ := NewIndex(srv.URL, Bigram)
+	if created, err := idx.Ensure(ctx); err != nil || created || idx.outdated() {
+		t.Errorf("after a restart: using %s, created = %v (%v)", idx.ID(), created, err)
+	}
+	for _, edge := range []byte{'m', 'n'} {
+		if _, ok, _ := kv.Checkpoint(edge, idx.ID()); ok {
+			t.Errorf("mark %c is left", edge)
+		}
+	}
+}
+
+// 元データが欠けていて件数が大きく減るなら、今の索引を使い続ける。
+func TestRenewKeepsTheBetterIndex(t *testing.T) {
+	defer unwarn("renew")
+	dir := t.TempDir()
+	kv, err := OpenKV(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer kv.Close()
+	raw, _ := NewRawWriter(dir)
+	if err := raw.Append([]*Event{signed(t, keyA, 1, "残っていた1件")}); err != nil {
+		t.Fatal(err)
+	}
+	qw := &fakeQuickwit{hasOld: true, noIndex: true, old: make([]doc, 100)}
+	srv := httptest.NewServer(qw)
+	defer srv.Close()
+	idx, _ := NewIndex(srv.URL, Bigram)
+	if _, err := idx.Ensure(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	g := NewIngestor(kv, raw, idx)
+	g.free = func() (uint64, error) { return 1 << 40, nil }
+	g.keepIndexCurrent(context.Background(), dir)
+	if !idx.outdated() || !qw.hasOld || !qw.noIndex || g.renewing() || len(currentWarnings()) != 1 {
+		t.Errorf("using %s, new index left = %v, warnings = %q", idx.ID(), !qw.noIndex, currentWarnings())
 	}
 }

@@ -417,6 +417,15 @@ func (a *Adapter) search(ctx context.Context, f *filter, now time.Time) (out []*
 	from, size := 0, f.limit*2
 	began := time.Now()
 	q.NotAuthors = info.hiddenAuthors
+	if hideBridged {
+		q.NotFlags = append(q.NotFlags, flagBridged)
+	}
+	// くり返しの投稿は、ほかの投稿で足りないときにだけ出す。投稿者を選んだときは区別しない。
+	flags, _ := a.idx.(interface{ HasFlags() bool })
+	later := flags != nil && flags.HasFlags() && len(f.Authors) == 0 && len(f.IDs) == 0
+	if later {
+		q.NotFlags = append(q.NotFlags, flagRepeat)
+	}
 	for rounds < maxRounds && len(out) < f.limit {
 		hits, err := a.idx.Search(ctx, q, from, size)
 		rounds++
@@ -473,8 +482,17 @@ func (a *Adapter) search(ctx context.Context, f *filter, now time.Time) (out []*
 			texts[text] = len(out)
 			out = append(out, e)
 		}
-		if len(hits) < size || time.Since(began) > searchWiden {
+		if time.Since(began) > searchWiden {
 			break
+		}
+		if len(hits) < size {
+			if !later {
+				break
+			}
+			later = false
+			q.Flags, q.NotFlags = []string{flagRepeat}, q.NotFlags[:len(q.NotFlags)-1]
+			from, size = 0, f.limit*2
+			continue
 		}
 		// 足りないときほど、範囲を広げて取り直す。
 		from, size = from+size, min(size*2, maxHits)

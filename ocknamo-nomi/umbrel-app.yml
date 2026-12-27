@@ -6,7 +6,7 @@ storage:
   dataRoot: data
 category: social
 name: nomi
-version: "0.1.11"
+version: "0.1.12"
 tagline: Nostrの投稿を手元で全文検索 / Full-text search for Nostr
 description: >-
   Nostrの通常投稿(kind 1)をリレーから集め、このUmbrelの中だけで全文検索できるようにします。
@@ -35,13 +35,25 @@ description: >-
 
   At first it collects up to one million past notes. You can change the number and the relays on the settings page.
 releaseNotes: >-
-  画面が英語にも対応しました。ブラウザの言語に合わせて切り替わり、画面の下のリンクでも選べます。
+  転送された投稿が多い言葉でも、検索結果が十分に出るようになりました。時報のようなくり返しの投稿は、ほかの投稿で足りないときだけ出します。
+
+
+  更新すると、保存した投稿から新しい索引を自動で作り、できたら入れ替えます。投稿の件数によっては数時間かかりますが、その間も今までどおり検索できます。リレーからは取り直しません。
+
+
+  入れ替えの間だけ、今の索引の約1.2倍と5GBのディスクの空きが要ります。足りないときは始めずに、画面で知らせます。
 
 
   [English]
 
 
-  The pages are now available in English. They follow your browser's language, and you can switch with the link at the bottom.
+  Searches for words that appear mostly in bridged notes now return enough results. Repeated notes, such as time signals, appear only when there are not enough other notes.
+
+
+  After the update, nomi builds a new index from the notes you already have and then switches to it. This can take a few hours, depending on the number of notes. Searching works as before meanwhile, and nothing is collected again from the relays.
+
+
+  Until it finishes, this needs free disk space of about 1.2 times the current index plus 5 GB. If there is not enough, it does not start, and says so on the page.
 developer: ocknamo
 website: https://github.com/ocknamo/nomi
 dependencies: []

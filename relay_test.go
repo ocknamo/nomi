@@ -556,7 +556,7 @@ func TestBackfillDoesNotJump(t *testing.T) {
 	}
 }
 
-// 以前の版が飛ばした期間だけを見つけて埋め、終わったら繰り返さない。
+// 以前のバージョンが飛ばした期間だけを見つけて埋め、終わったら繰り返さない。
 func TestRecheckFillsSkippedRange(t *testing.T) {
 	fastRetry(t)
 	events := timeline(t, 100, 100, 6000) // 約7日分

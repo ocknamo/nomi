@@ -108,6 +108,9 @@ func eval(ctx context.Context, data string, kv *KV, base, queryFile string, toke
 		if err != nil {
 			return err
 		}
+		if _, err := x.Locate(ctx); err != nil {
+			return err
+		}
 		st, err := x.Stats(ctx)
 		if err != nil {
 			return err
@@ -247,6 +250,9 @@ func findTruth(data string, kv *KV, qs []*evalQuery) (int, error) {
 						continue
 					}
 					text := Normalize(e.Content)
+					if text == "" || len(line) > maxEventBytes { // 索引に入れないもの
+						continue
+					}
 					var match []*evalQuery
 					for _, q := range qs {
 						if ContainsAll(text, q.terms) {

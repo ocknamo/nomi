@@ -37,6 +37,7 @@ type webStats struct {
 	Relays     []relayState `json:"relays"`
 	Contact    string       `json:"contact,omitempty"`
 	Version    string       `json:"version"`
+	Renewing   *int64       `json:"renewing,omitempty"` // 索引を入れ替えている途中なら、進み具合(%)
 	Warnings   []string     `json:"warnings,omitempty"`
 	// 転送された投稿を運営者が外している。画面では、外すかどうかを選べないようにする。
 	HidesBridged bool `json:"hides_bridged,omitempty"`
@@ -115,7 +116,7 @@ func NewWeb(relay http.Handler, stats func(context.Context) (webStats, error), c
 		}
 		if public {
 			st.Public, st.FreeBytes, st.Target, st.Relays = true, 0, 0, []relayState{}
-			st.Warnings = nil
+			st.Warnings, st.Renewing = nil, nil
 		}
 		st.Warnings = slices.Clone(st.Warnings) // 元の値は、ほかの要求と分け合っている
 		for i, text := range st.Warnings {
@@ -173,7 +174,7 @@ func configAPI(c *Collector, allowHosts []string) http.Handler {
 		// umbrelOSは /settings/* の変更にログインを課すが、2.1.0未満のapp-proxyは
 		// 復号前の生パスでブラックリストを照合するため、/%73ettings/config のような
 		// 別表記はログインを素通りしてここへ届く。r.URL.Pathは復号済みなので、
-		// 正規表記以外は提供しない。どの版でもプロキシがブラックリストに載せる
+		// 正規表記以外は提供しない。どのバージョンでもプロキシがブラックリストに載せる
 		// /settings/config だけに応じることで、別表記による認証回避を防ぐ。
 		fail := func(text string, status int) { http.Error(w, inLang(text, langOf(r)), status) }
 		if r.URL.EscapedPath() != "/settings/config" {
@@ -320,8 +321,13 @@ func statsOf(data string, idx *Index, c *Collector) func(context.Context) (webSt
 		}
 		free, err := freeBytes(data)
 		set := c.Settings()
+		var renewing *int64
+		if n := renewed.Load(); n >= 0 {
+			renewing = &n
+		}
 		return webStats{
-			Notes: st.Docs, Rebuilding: rebuilt.Load(), FreeBytes: free, Now: time.Now().Unix(),
+			Renewing: renewing,
+			Notes:    st.Docs, Rebuilding: rebuilt.Load(), FreeBytes: free, Now: time.Now().Unix(),
 			Target: set.Target, Relays: relays, Contact: set.Contact, Version: version,
 			Warnings: currentWarnings(), HidesBridged: set.HideBridged,
 		}, err
