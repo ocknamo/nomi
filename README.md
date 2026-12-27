@@ -171,3 +171,7 @@ pushのたびに、GitHub Actionsがテストとイメージの作成を行う([
 画面に出す文は、`[[日本語||English]]` の形で両方を並べて書く([lang.go](lang.go))。スクリプトの中では `tr("日本語", "English")` と書く。
 
 Umbrelの説明は1つの言語しか持てないため、`description` と `releaseNotes` は日本語の下に英語を並べる。READMEを変えたら、[README.en.md](README.en.md) も揃える。
+
+## ライセンス
+
+[MIT](LICENSE)

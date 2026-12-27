@@ -176,3 +176,7 @@ Umbrel offers the update as soon as the change reaches `main`. If the image does
 Texts on the pages carry both languages, written as `[[日本語||English]]` ([lang.go](lang.go)). In the scripts, write `tr("日本語", "English")`.
 
 Umbrel can hold its texts in one language only, so `description` and `releaseNotes` carry English below the Japanese. When you change README.md, update this file too.
+
+## License
+
+[MIT](LICENSE)
