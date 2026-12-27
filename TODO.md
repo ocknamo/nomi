@@ -1,6 +1,6 @@
 # これからやること
 
-2026年12月27日時点(v0.1.16)。済んだものは消す。不具合の詳細は [issue](https://github.com/ocknamo/nomi/issues) にある。
+2026年12月27日時点(v0.1.17)。済んだものは消す。不具合の詳細は [issue](https://github.com/ocknamo/nomi/issues) にある。
 
 ## 先にやること
 
@@ -41,9 +41,7 @@
 
 ## 次に索引の項目を変えるとき
 
-索引の入れ替えには時間がかかるため、まとめて行う。`quickwit.go` の `indexVersion` を上げると、更新時に自動で入れ替わる(`migrate.go`)。
-
-- **転送元のプロトコルを印に入れる。** 今の印は「転送かどうか」だけなので、`protocol:rss` や `protocol:atproto` は、多数のActivityPubに埋もれて少なく出る。公開中の6,700万件では、`news protocol:rss` が1件だった。
+索引の入れ替えには時間がかかるため、まとめて行う。`quickwit.go` の `indexVersion` を上げると、更新時に自動で入れ替わる(`migrate.go`)。いま待っているものはない。
 
 ## やらないと決めたこと
 

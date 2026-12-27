@@ -29,12 +29,13 @@ var tokenizers = []string{Segmenter, Bigram}
 var indexYAML string
 var indexTmpl = template.Must(template.New("index").Parse(indexYAML))
 
-// indexVersion は索引の項目のバージョン。index.yamlの項目を変えたら上げる。
+// indexVersion は索引の項目のバージョン。index.yamlの項目や、索引に入れる値を変えたら上げる。
 // 古い索引で検索を続けながら、元データから新しい索引を作って入れ替える(migrate.go)。
 //
 //	1  kind1-bigram     項目に印(flags)がない
-//	2  kind1-bigram-v2
-const indexVersion = 2
+//	2  kind1-bigram-v2  本文のアクセント記号を外していない。転送元のプロトコルの印がない
+//	3  kind1-bigram-v3
+const indexVersion = 3
 
 // Index はQuickwitのインデックス。
 type Index struct {
@@ -73,6 +74,9 @@ func (x *Index) outdated() bool { return x.version.Load() < indexVersion }
 
 // HasFlags は、索引が印を持つかを返す。
 func (x *Index) HasFlags() bool { return x.version.Load() >= 2 }
+
+// folds は、そのバージョンの索引が、本文のアクセント記号を外しているかを返す。
+func folds(version int32) bool { return version >= 3 }
 
 type apiError struct {
 	Status int
@@ -210,7 +214,11 @@ func (x *Index) Ingest(ctx context.Context, notes []entry) error {
 	path := "/" + x.ID() + "/ingest"
 	var buf bytes.Buffer
 	for _, e := range notes {
-		d := doc{ID: e.ID, PubKey: e.PubKey, CreatedAt: int64(e.CreatedAt), SearchText: indexText(e.text), RawEvent: string(e.Raw)}
+		text := e.text
+		if folds(x.version.Load()) {
+			text = foldText(text)
+		}
+		d := doc{ID: e.ID, PubKey: e.PubKey, CreatedAt: int64(e.CreatedAt), SearchText: indexText(text), RawEvent: string(e.Raw)}
 		if x.HasFlags() {
 			d.Flags = e.flags
 		}
@@ -290,6 +298,7 @@ type Query struct {
 
 	NotAuthors []string
 	Flags      []string // すべての印があるものだけ
+	Protocols  []string // 転送元がこのどれかのものだけ。空なら区別しない
 	NotFlags   []string // どの印もないものだけ
 }
 
@@ -341,8 +350,12 @@ func (x *Index) Delete(ctx context.Context, ids []string) error {
 
 func (x *Index) search(ctx context.Context, q Query, from, size int, include string, sortBy ...string) (hits []Hit, total int, err error) {
 	version := x.version.Load() // 途中で入れ替わっても、同じ索引に問い合わせる
-	must := []any{}
+	must, should := []any{}, []any{}
 	for _, t := range q.Terms {
+		if f := Fold(t); folds(version) && f != t {
+			should = append(should, x.termQuery(t)) // 記号まで一致するものを先に出す
+			t = f
+		}
 		must = append(must, x.termQuery(t))
 	}
 	filter := []any{}
@@ -374,7 +387,14 @@ func (x *Index) search(ctx context.Context, q Query, from, size int, include str
 			filter = append(filter, map[string]any{"terms": map[string]any{"flags": []string{f}}})
 		}
 	}
-	match := map[string]any{"must": must, "filter": filter, "must_not": not}
+	if len(q.Protocols) > 0 && version >= 2 {
+		flags := []string{flagBridged} // 転送されたものに絞り、残りは本文を読んで確かめる
+		if named := protocolFlags(q.Protocols); version >= 3 && len(named) == len(q.Protocols) {
+			flags = named
+		}
+		filter = append(filter, map[string]any{"terms": map[string]any{"flags": flags}})
+	}
+	match := map[string]any{"must": must, "should": should, "filter": filter, "must_not": not}
 	sort := []any{}
 	for _, f := range sortBy {
 		sort = append(sort, map[string]any{f: map[string]any{"order": "desc"}})

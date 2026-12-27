@@ -437,15 +437,25 @@ func (a *Adapter) search(ctx context.Context, f *filter, now time.Time) (out []*
 	if hideBridged {
 		q.NotFlags = append(q.NotFlags, flagBridged)
 	}
-	if len(f.protocols) > 0 && !slices.Contains(f.protocols, protocolNostr) {
-		q.Flags = append(q.Flags, flagBridged)
+	if !slices.Contains(f.protocols, protocolNostr) {
+		q.Protocols = f.protocols
 	}
 	// くり返しの投稿は、ほかの投稿で足りないときにだけ出す。投稿者を選んだときは区別しない。
+	var later []Query
 	flags, _ := a.idx.(interface{ HasFlags() bool })
-	later := flags != nil && flags.HasFlags() && len(f.Authors) == 0 && len(f.IDs) == 0
-	if later {
-		q.NotFlags = append(q.NotFlags, flagRepeat)
+	if flags != nil && flags.HasFlags() && len(f.Authors) == 0 && len(f.IDs) == 0 {
+		repeats := q
+		repeats.Flags = append(slices.Clone(q.Flags), flagRepeat)
+		later = append(later, repeats)
+		q.NotFlags = append(slices.Clone(q.NotFlags), flagRepeat)
 	}
+	// それでも足りなければ、簡体字と繁体字のもう一方で書かれた投稿を足す。
+	for _, terms := range hanVariants(f.Terms) {
+		variant := q
+		variant.Terms = terms
+		later = append(later, variant)
+	}
+	terms := foldAll(q.Terms)
 	for rounds < maxRounds && len(out) < f.limit {
 		hits, err := a.idx.Search(ctx, q, from, size)
 		rounds++
@@ -472,7 +482,7 @@ func (a *Adapter) search(ctx context.Context, f *filter, now time.Time) (out []*
 				continue
 			}
 			// 2-gramのANDは「東京 京都」を「東京都」に一致させるため、本文で確かめる。
-			if !ContainsAll(Normalize(e.Content), f.Terms) || e.Expired(now) || info.hides(e.ID, e.PubKey) || (hideBridged && e.Bridged()) ||
+			if !ContainsAll(Fold(Normalize(e.Content)), terms) || e.Expired(now) || info.hides(e.ID, e.PubKey) || (hideBridged && e.Bridged()) ||
 				(len(f.protocols) > 0 && !slices.Contains(f.protocols, e.Protocol())) {
 				continue
 			}
@@ -507,11 +517,11 @@ func (a *Adapter) search(ctx context.Context, f *filter, now time.Time) (out []*
 			break
 		}
 		if len(hits) < size {
-			if !later {
+			if len(later) == 0 {
 				break
 			}
-			later = false
-			q.Flags, q.NotFlags = append(q.Flags, flagRepeat), q.NotFlags[:len(q.NotFlags)-1]
+			q, later = later[0], later[1:]
+			terms = foldAll(q.Terms)
 			from, size = 0, f.limit*2
 			continue
 		}

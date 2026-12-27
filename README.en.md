@@ -107,6 +107,7 @@ The same syntax works on the search page and from Nostr clients. It is also unde
 | `coffee morning` | Contains both words |
 | `zap` | Matches from the start of a word (`zaps` is found too) |
 | `#nostr` | Write hashtags as they are |
+| `voce` | Accents are optional (`você` is found too) |
 | `cat protocol:nostr` | Leaves out notes bridged from other networks (`bridged:false` does the same) |
 | `cat protocol:activitypub` | Only notes bridged from Mastodon and the like. Also `atproto` (Bluesky), `rss` and `web` |
 
@@ -118,12 +119,14 @@ The same syntax works on the search page and from Nostr clients. It is also unde
 ## How search works
 
 - URLs and `nostr:` references are removed from the text, which is then normalized with NFKC and lowercased. Search terms get the same treatment.
+- Accents on Latin and Greek letters are ignored. If you type them, notes with the same accents come first, because they can make a different word (Spanish `año` and Portuguese `ano`). Japanese voiced sound marks still count.
+- Terms in Chinese characters are first searched as typed. If there are not enough notes, those written in the other form, simplified or traditional, are added at the end (`比特币` and `比特幣`).
 - Terms separated by spaces are combined with AND. Japanese matches anywhere in the text. Terms in Latin letters or digits match from the start of a word, so `ai` does not match `said`.
 - Two or more characters are ranked by relevance. A single character returns the newest notes first.
 - Deleted (NIP-09) and expired (NIP-40) notes are left out.
 - Of notes with the same text, only the oldest is returned. Notes that differ only in a link count as different notes.
 - One search returns at most ten notes per author. There is no such limit when you filter by `authors`.
-- The search page leaves out notes bridged from other networks (NIP-48) unless you untick “Hide bridged notes”. From a Nostr client, add `protocol:nostr` to the search terms to leave them out. `protocol:` is the same syntax as on the Ditto relay. When you ask for bridged notes only, rare protocols may be missed. A setting leaves them out for everyone.
+- The search page leaves out notes bridged from other networks (NIP-48) unless you untick “Hide bridged notes”. From a Nostr client, add `protocol:nostr` to the search terms to leave them out. `protocol:` is the same syntax as on the Ditto relay. A setting leaves them out for everyone.
 - Repeated notes appear only when there are not enough other notes. These are the third and later notes by the same author that differ only in digits, such as time signals, and the third and later copies of the same text of 15 characters or more. Filtering by `authors` turns this off.
 - A REQ without `search`, a filter that combines search with tags, and writes are refused.
 
@@ -179,4 +182,4 @@ Umbrel can hold its texts in one language only, so `description` and `releaseNot
 
 ## License
 
-[MIT](LICENSE)
+[MIT](LICENSE). The table of simplified and traditional characters (`third_party/opencc`) is rearranged from [OpenCC](https://github.com/BYVoid/OpenCC) (Apache License 2.0).

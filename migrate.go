@@ -37,6 +37,8 @@ var (
 	errNoRoom     = errors.New("ディスクの空きが足りない")
 	errIncomplete = errors.New("元データから作った索引の件数が、今の索引より大幅に少ない")
 	renewRetry    = 10 * time.Minute
+	// 索引に入れた分がすべて検索に出るまでの猶予。commit_timeout_secs(index.yaml)より長くする。
+	renewSettle = 90 * time.Second
 )
 
 func (g *Ingestor) renewing() bool {
@@ -156,11 +158,7 @@ func (g *Ingestor) renewIndex(ctx context.Context, data string) error {
 	if err := next.settle(ctx); err != nil {
 		return err
 	}
-	was, err := g.idx.Stats(ctx)
-	if err != nil {
-		return err
-	}
-	now, err := next.Stats(ctx)
+	was, now, err := g.compareSizes(ctx, next)
 	if err != nil {
 		return err
 	}
@@ -179,6 +177,23 @@ func (g *Ingestor) renewIndex(ctx context.Context, data string) error {
 		}
 	}
 	return errors.Join(g.kv.Forget('m', next.ID()), g.kv.Forget('n', next.ID()))
+}
+
+// compareSizes は、新しい索引の件数が今の索引に追いつくのを待ち、両方の大きさを返す。
+// Quickwitは複数の経路で並行して索引に入れることがあり、settleが待つのはそのうち1つだけ。
+// 削除済みの投稿などで元から少ないこともあるため、時間が来たら待つのをやめる。
+func (g *Ingestor) compareSizes(ctx context.Context, next *Index) (was, now Stats, err error) {
+	for end := time.Now().Add(renewSettle); ; {
+		if was, err = g.idx.Stats(ctx); err != nil {
+			return was, now, err
+		}
+		if now, err = next.Stats(ctx); err != nil || now.Docs >= was.Docs || time.Now().After(end) {
+			return was, now, err
+		}
+		if err := sleep(ctx, time.Second); err != nil {
+			return was, now, err
+		}
+	}
 }
 
 // beginRenewal は元データのファイルを区切り、これから届く投稿が両方の索引に入るようにする。

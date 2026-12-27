@@ -17,9 +17,10 @@ const (
 )
 
 type evalQuery struct {
-	text  string
-	terms []string
-	truth map[uint64]int64 // 正解のIDKey → created_at
+	text   string
+	terms  []string
+	folded []string         // 本文と照合するための、記号を外したterms
+	truth  map[uint64]int64 // 正解のIDKey → created_at
 }
 
 type evalScore struct {
@@ -37,7 +38,8 @@ func readQueries(file string) ([]*evalQuery, error) {
 	var qs []*evalQuery
 	for _, l := range strings.Split(string(b), "\n") {
 		if l = strings.TrimSpace(l); l != "" && !strings.HasPrefix(l, "#") {
-			qs = append(qs, &evalQuery{l, QueryTerms(l), map[uint64]int64{}})
+			terms := QueryTerms(l)
+			qs = append(qs, &evalQuery{l, terms, foldAll(terms), map[uint64]int64{}})
 		}
 	}
 	if len(qs) == 0 {
@@ -250,13 +252,13 @@ func findTruth(data string, kv *KV, qs []*evalQuery) (int, error) {
 					if deleted, _ := kv.Deleted(e.ID, e.PubKey); deleted {
 						continue
 					}
-					text := Normalize(e.Content)
+					text := Fold(Normalize(e.Content))
 					if text == "" || len(line) > maxEventBytes { // 索引に入れないもの
 						continue
 					}
 					var match []*evalQuery
 					for _, q := range qs {
-						if ContainsAll(text, q.terms) {
+						if ContainsAll(text, q.folded) {
 							match = append(match, q)
 						}
 					}

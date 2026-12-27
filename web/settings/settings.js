@@ -12,10 +12,11 @@ const KNOWN = {
   "wss://nostr.data.haus": tr("過去分がある", "Has past notes"),
   "wss://x.kojira.io": tr("日本語が中心。yabu.meとほぼ同じ内容", "Mostly Japanese. Almost the same as yabu.me"),
   "wss://relay.momostr.pink": tr("他のSNSから転送された投稿が中心", "Mostly notes bridged from other networks"),
-  "wss://nostr.oxtr.dev": tr("過去分がある", "Has past notes"),
+  "wss://nostr.oxtr.dev": tr("過去分がある。日本語の抜けを補える", "Has past notes. Fills gaps, mostly in Japanese"),
   "wss://relay.fountain.fm": tr("過去分がある。応答が遅い", "Has past notes. Slow to answer"),
-  "wss://nos.lol": tr("最近の投稿が中心", "Mostly recent notes"),
-  "wss://relay.primal.net": tr("直近の投稿だけが多い", "Only the latest notes"),
+  "wss://nos.lol": tr("最近の投稿が中心。ポルトガル語、スペイン語、中国語の抜けを補える", "Mostly recent notes. Fills gaps in Portuguese, Spanish and Chinese"),
+  "wss://relay.primal.net": tr("直近の投稿だけが多い。英語とスペイン語の抜けを補える", "Only the latest notes. Fills gaps in English and Spanish"),
+  "wss://relayrs.notoshi.win": tr("タイ語の抜けを補える", "Fills gaps in Thai"),
 };
 
 // 1件あたり約0.8KBと、索引をまとめ直す作業用に最大10GB(eval/phase2.md)。
