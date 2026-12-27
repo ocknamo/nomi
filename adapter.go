@@ -335,8 +335,9 @@ func (a *Adapter) enter(ctx context.Context, who *client) (leave func()) {
 type filter struct {
 	Query
 	limit       int
-	empty       bool // 対象外のkindなど、必ず0件になる
-	hideBridged bool // ほかのSNSから転送された投稿を除く
+	empty       bool     // 対象外のkindなど、必ず0件になる
+	hideBridged bool     // ほかのSNSから転送された投稿を除く
+	protocols   []string // 元のプロトコルがこのどれかのものだけ。空なら区別しない
 }
 
 func parseFilter(raw []byte) (*filter, error) {
@@ -376,7 +377,16 @@ func parseFilter(raw []byte) (*filter, error) {
 	out := &filter{limit: defaultLimit}
 	out.Terms = QueryTerms(f.Search)
 	// NIP-50では、キーと値の組で検索の仕方を足せる。知らないものはQueryTermsが無視する。
-	out.hideBridged = slices.Contains(strings.Fields(f.Search), "bridged:false")
+	// protocol: はDittoのリレーと同じ書き方。bridged:false は protocol:nostr と同じ。
+	for _, word := range strings.Fields(f.Search) {
+		if p, ok := strings.CutPrefix(word, "protocol:"); ok && p != "" {
+			out.protocols = append(out.protocols, strings.ToLower(p))
+		}
+		out.hideBridged = out.hideBridged || word == "bridged:false"
+	}
+	if len(out.protocols) == 1 && out.protocols[0] == protocolNostr {
+		out.hideBridged, out.protocols = true, nil
+	}
 	out.IDs, out.Authors, out.Since, out.Until = f.IDs, f.Authors, f.Since, f.Until
 	if f.Limit != nil {
 		out.limit = min(*f.Limit, maxLimit)
@@ -420,6 +430,9 @@ func (a *Adapter) search(ctx context.Context, f *filter, now time.Time) (out []*
 	if hideBridged {
 		q.NotFlags = append(q.NotFlags, flagBridged)
 	}
+	if len(f.protocols) > 0 && !slices.Contains(f.protocols, protocolNostr) {
+		q.Flags = append(q.Flags, flagBridged)
+	}
 	// くり返しの投稿は、ほかの投稿で足りないときにだけ出す。投稿者を選んだときは区別しない。
 	flags, _ := a.idx.(interface{ HasFlags() bool })
 	later := flags != nil && flags.HasFlags() && len(f.Authors) == 0 && len(f.IDs) == 0
@@ -452,7 +465,8 @@ func (a *Adapter) search(ctx context.Context, f *filter, now time.Time) (out []*
 				continue
 			}
 			// 2-gramのANDは「東京 京都」を「東京都」に一致させるため、本文で確かめる。
-			if !ContainsAll(Normalize(e.Content), f.Terms) || e.Expired(now) || info.hides(e.ID, e.PubKey) || (hideBridged && e.Bridged()) {
+			if !ContainsAll(Normalize(e.Content), f.Terms) || e.Expired(now) || info.hides(e.ID, e.PubKey) || (hideBridged && e.Bridged()) ||
+				(len(f.protocols) > 0 && !slices.Contains(f.protocols, e.Protocol())) {
 				continue
 			}
 			text := textKey(e.Content)
@@ -490,7 +504,7 @@ func (a *Adapter) search(ctx context.Context, f *filter, now time.Time) (out []*
 				break
 			}
 			later = false
-			q.Flags, q.NotFlags = []string{flagRepeat}, q.NotFlags[:len(q.NotFlags)-1]
+			q.Flags, q.NotFlags = append(q.Flags, flagRepeat), q.NotFlags[:len(q.NotFlags)-1]
 			from, size = 0, f.limit*2
 			continue
 		}

@@ -315,8 +315,9 @@ async function run() {
   say(tr("検索しています…", "Searching…"));
   // 新しい順は、候補が多いほど意味があるので最初から上限まで取る。
   const limit = st.n || st.s === "new" ? LIMIT : FIRST;
-  const nobridged = $("nobridged").checked;
-  const filter = { kinds: [1], search: st.q + (nobridged ? " bridged:false" : ""), limit };
+  // 検索語に自分で書いてあれば、そちらに従う。
+  const nobridged = $("nobridged").checked && !/(^|\s)(protocol|bridged):\S/.test(st.q);
+  const filter = { kinds: [1], search: st.q + (nobridged ? " protocol:nostr" : ""), limit };
   if (st.by) filter.authors = [st.by];
   if (st.t === "dates") {
     // 逆に選ばれていたら入れ替える。

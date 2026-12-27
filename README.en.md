@@ -106,7 +106,7 @@ Deletions (kind 5) are not collected when going back. They are heavy on the rela
 - Deleted (NIP-09) and expired (NIP-40) notes are left out.
 - Of notes with the same text, only the oldest is returned. Notes that differ only in a link count as different notes.
 - One search returns at most ten notes per author. There is no such limit when you filter by `authors`.
-- The search page leaves out notes bridged from other networks (NIP-48) unless you untick “Hide bridged notes”. From a Nostr client, add `bridged:false` to the search terms to leave them out. A setting leaves them out for everyone.
+- The search page leaves out notes bridged from other networks (NIP-48) unless you untick “Hide bridged notes”. From a Nostr client, add `protocol:nostr` to the search terms to leave them out (`bridged:false` does the same). `protocol:activitypub`, `protocol:atproto`, `protocol:rss` and `protocol:web` return only notes bridged from there, though rare ones may be missed. This is the same syntax as the Ditto relay. A setting leaves them out for everyone.
 - Repeated notes appear only when there are not enough other notes. These are the third and later notes by the same author that differ only in digits, such as time signals, and the third and later copies of the same text of 15 characters or more. Filtering by `authors` turns this off.
 - A REQ without `search`, a filter that combines search with tags, and writes are refused.
 
