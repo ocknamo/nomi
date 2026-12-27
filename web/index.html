@@ -3,8 +3,9 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>nomi</title>
-<link rel="icon" href="icon.svg" type="image/svg+xml">
+<title>nomi - Nostrの全文検索</title>
+<meta name="description" content="Nostrの投稿を全文検索できます。日本語は1文字から探せます。">
+{{ogp}}<link rel="icon" href="icon.svg" type="image/svg+xml">
 <link rel="stylesheet" href="style.css">
 </head>
 <body>
@@ -24,6 +25,7 @@
             <option value="7">1週間以内</option>
             <option value="30">1か月以内</option>
             <option value="365">1年以内</option>
+            <option value="dates">日付を指定</option>
           </select>
         </label>
         <label>並び順
@@ -32,6 +34,11 @@
             <option value="new">新しい順</option>
           </select>
         </label>
+        <span id="dates" hidden>
+          <input id="from" name="from" type="date" aria-label="この日から">
+          <span>〜</span>
+          <input id="to" name="to" type="date" aria-label="この日まで">
+        </span>
         <button id="by" type="button" hidden></button>
       </div>
     </form>

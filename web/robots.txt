@@ -1,5 +1,11 @@
-# 検索のたびに負荷がかかるため、検索結果のページは巡回させない。
+# 検索結果のページは、開くたびに検索が動くため巡回させない。
 User-agent: *
 Disallow: /*?
+Disallow: /settings
+Disallow: /stats
+
+# リンクを貼られたときに見出しと画像を取りに来るもの。検索は動かさない。
+User-agent: Twitterbot
+User-agent: facebookexternalhit
 Disallow: /settings
 Disallow: /stats

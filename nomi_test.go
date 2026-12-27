@@ -491,7 +491,7 @@ func TestWeb(t *testing.T) {
 		b, _ := io.ReadAll(res.Body)
 		return res.StatusCode, res.Header, string(b)
 	}
-	for path, want := range map[string]string{"/": "text/html", "/app.js": "text/javascript", "/style.css": "text/css", "/icon.svg": "image/svg+xml", "/settings/": "text/html", "/settings/settings.js": "text/javascript", "/robots.txt": "text/plain", "/about/": "text/html", "/about/about.css": "text/css", "/about/about.js": "text/javascript"} {
+	for path, want := range map[string]string{"/": "text/html", "/app.js": "text/javascript", "/style.css": "text/css", "/icon.svg": "image/svg+xml", "/settings/": "text/html", "/settings/settings.js": "text/javascript", "/robots.txt": "text/plain", "/og.png": "image/png", "/about/": "text/html", "/about/about.css": "text/css", "/about/about.js": "text/javascript"} {
 		code, h, _ := get(path, "*/*")
 		if code != 200 || !strings.HasPrefix(h.Get("Content-Type"), want) || h.Get("Content-Security-Policy") != webCSP {
 			t.Errorf("%s: %d %v", path, code, h)
@@ -867,5 +867,50 @@ func TestSlotsPerClient(t *testing.T) {
 	leave[0]()
 	if a.enter(context.Background(), one) == nil {
 		t.Error("a finished search did not free its slot")
+	}
+}
+
+// リンクを貼られたときの画像は、開かれたアドレスの絶対URLで書く。
+func TestLinkPreview(t *testing.T) {
+	srv := httptest.NewServer(NewWeb(NewAdapter(&fakeSearch{}, fakeDel{}, nil), func(context.Context) (webStats, error) { return webStats{}, nil }, nil))
+	defer srv.Close()
+	get := func(path, host string, header ...string) string {
+		req, _ := http.NewRequest("GET", srv.URL+path, nil)
+		req.Host = host
+		for i := 0; i < len(header); i += 2 {
+			req.Header.Set(header[i], header[i+1])
+		}
+		res, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer res.Body.Close()
+		b, _ := io.ReadAll(res.Body)
+		if res.StatusCode != 200 || res.Header.Get("Content-Security-Policy") != webCSP || strings.Contains(string(b), "{{") {
+			t.Errorf("%s from %s: %d", path, host, res.StatusCode)
+		}
+		return string(b)
+	}
+	for _, c := range []struct {
+		page string
+		want []string
+	}{
+		{get("/", "search.example.com", "CF-Connecting-IP", "192.0.2.1"), []string{`content="https://search.example.com/og.png"`, `content="https://search.example.com/"`, `content="nomi - Nostrの全文検索"`}},
+		{get("/?q=x", "umbrel.local:7777"), []string{`content="http://umbrel.local:7777/og.png"`}},
+		{get("/about/", "a.example", "X-Forwarded-Proto", "https"), []string{`content="https://a.example/og.png"`, `content="https://a.example/about/"`, `content="nomiのしくみ"`}},
+	} {
+		for _, want := range c.want {
+			if !strings.Contains(c.page, want) {
+				t.Errorf("missing %s", want)
+			}
+		}
+	}
+	// 書き換えに使われないよう、ホスト名として読めないものは使わない。
+	for _, host := range []string{`a"><script>`, "a b", "[::1]:7777"} {
+		r := httptest.NewRequest("GET", "/", nil)
+		r.Host = host
+		if got := ogp(r); got != nil {
+			t.Errorf("%q: %s", host, got)
+		}
 	}
 }
