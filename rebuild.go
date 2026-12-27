@@ -84,11 +84,44 @@ func (r *Rebuild) run(ctx context.Context, restoreKV bool) (notes int64, err err
 	if err := r.idx.Recreate(ctx); err != nil {
 		return 0, err
 	}
-	twice, err := r.findRepeated(ctx)
+	err = r.fill(ctx, r.idx, 0, func(batch []*Event, _, _ int64) error {
+		rebuilt.Add(int64(len(batch)))
+		if !restoreKV {
+			return nil
+		}
+		return r.kv.Commit(batch, nil)
+	})
 	if err != nil {
 		return 0, err
 	}
-	err = r.each(ctx, func(line []byte) (*Event, error) {
+	if restoreKV {
+		if err := restoreProgress(r.data, r.kv); err != nil {
+			return 0, err
+		}
+	}
+	d, n := time.Since(start), rebuilt.Load()
+	log.Printf("reindexed %d notes into %s in %v (%.0f/s)", n, r.idx.ID(), d.Round(time.Second), float64(n)/d.Seconds())
+	return n, r.kv.ClearRebuild()
+}
+
+// fill は元データのkind 1を、削除済みと重複を除いて索引に入れる。
+// skipは、前回までに済んだ行数。まとめて入れるたびに、済んだ行数と全体の行数をdoneに渡す。
+func (r *Rebuild) fill(ctx context.Context, to *Index, skip int64, done func(batch []*Event, lines, total int64) error) error {
+	twice, total, err := r.findRepeated(ctx)
+	if err != nil {
+		return err
+	}
+	seen, lines := newRepeats(), int64(0)
+	return r.each(ctx, func(line []byte) (*Event, error) {
+		if lines++; lines <= skip {
+			// 重複の片方を入れ終えたことは、続きから行うときも覚えておく。
+			if id, ok := quickID(line); ok {
+				if _, ok := twice[IDKey(id)]; ok {
+					twice[IDKey(id)] = true
+				}
+			}
+			return nil, nil
+		}
 		e, err := parseStored(line)
 		if err != nil || e.Kind != 1 || len(line) > maxEventBytes {
 			return nil, err
@@ -111,26 +144,11 @@ func (r *Rebuild) run(ctx context.Context, restoreKV bool) (notes int64, err err
 				alive = append(alive, e)
 			}
 		}
-		if err := r.idx.Ingest(ctx, alive); err != nil {
+		if err := to.Ingest(ctx, entries(alive, seen)); err != nil {
 			return err
 		}
-		rebuilt.Add(int64(len(batch)))
-		if !restoreKV {
-			return nil
-		}
-		return r.kv.Commit(batch, nil)
+		return done(batch, lines, total)
 	})
-	if err != nil {
-		return 0, err
-	}
-	if restoreKV {
-		if err := restoreProgress(r.data, r.kv); err != nil {
-			return 0, err
-		}
-	}
-	d, n := time.Since(start), rebuilt.Load()
-	log.Printf("reindexed %d notes into %s in %v (%.0f/s)", n, r.idx.ID(), d.Round(time.Second), float64(n)/d.Seconds())
-	return n, r.kv.ClearRebuild()
 }
 
 // each は元データを順に読み、pickが返したイベントをまとめてflushに渡す。
@@ -168,23 +186,22 @@ func (r *Rebuild) restoreDeletions(ctx context.Context) error {
 	}, func(batch []*Event) error { return r.kv.Commit(batch, nil) })
 }
 
-// findRepeated は、元データに2回以上現れるかもしれないIDを返す。
+// findRepeated は、元データに2回以上現れるかもしれないIDと、全体の行数を返す。
 // 停止のタイミングによっては、同じ投稿が元データにも二重に入る。
 // 全IDを持つと2億件で5GBを超えるため、ブルームフィルタで候補(約1%以下)まで絞る。
-func (r *Rebuild) findRepeated(ctx context.Context) (map[uint64]bool, error) {
+func (r *Rebuild) findRepeated(ctx context.Context) (twice map[uint64]bool, lines int64, err error) {
 	var size int64
 	for _, f := range r.files {
 		st, err := os.Stat(f)
 		if err != nil {
-			return nil, err
+			return nil, 0, err
 		}
 		size += st.Size()
 	}
 	filter := newIDFilter(size / 200) // 1件は圧縮後で平均250B前後
-	twice := map[uint64]bool{}
-	n := 0
-	err := ReadRaw(r.files, func(line []byte) error {
-		if n++; n%100000 == 0 && ctx.Err() != nil {
+	twice = map[uint64]bool{}
+	err = ReadRaw(r.files, func(line []byte) error {
+		if lines++; lines%100000 == 0 && ctx.Err() != nil {
 			return ctx.Err()
 		}
 		id, ok := quickID(line)
@@ -200,7 +217,7 @@ func (r *Rebuild) findRepeated(ctx context.Context) (map[uint64]bool, error) {
 		}
 		return nil
 	})
-	return twice, err
+	return twice, lines, err
 }
 
 // quickID はJSON全体を解釈せずにIDを取り出す。本文の中の引用符はエスケープされているため、
@@ -221,8 +238,10 @@ type idFilter struct{ bits []uint64 }
 
 func newIDFilter(keys int64) *idFilter { return &idFilter{make([]uint64, max(keys, 1<<20)*10/64)} }
 
-func (b *idFilter) testAndAdd(id string) bool {
-	h1, h2 := IDKey(id), IDKey(id[16:])|1
+func (b *idFilter) testAndAdd(id string) bool { return b.add(IDKey(id), IDKey(id[16:])|1) }
+
+// add は加え、すでにあったかを返す。
+func (b *idFilter) add(h1, h2 uint64) bool {
 	all := true
 	for range 7 {
 		at := h1 % uint64(len(b.bits)*64)
@@ -233,6 +252,20 @@ func (b *idFilter) testAndAdd(id string) bool {
 		h1 += h2
 	}
 	return all
+}
+
+func (b *idFilter) has(h1, h2 uint64) bool {
+	if b == nil {
+		return false
+	}
+	for range 7 {
+		at := h1 % uint64(len(b.bits)*64)
+		if b.bits[at/64]&(1<<(at%64)) == 0 {
+			return false
+		}
+		h1 += h2
+	}
+	return true
 }
 
 /* リレーごとの進み具合の控え */

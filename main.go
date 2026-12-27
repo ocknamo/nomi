@@ -18,7 +18,7 @@ import (
 	"time"
 )
 
-// version は、イメージを作るときにタグの版が入る。
+// version は、イメージを作るときにタグのバージョンが入る。
 var version = "dev"
 
 const usage = `usage: nomi <command> [flags]
@@ -126,6 +126,9 @@ func run(ctx context.Context, cmd string, args []string, data string, idx *Index
 		return status(ctx, data, idx)
 	case "purge":
 		_ = fs.Parse(args)
+		if _, err := idx.Locate(ctx); err != nil {
+			return err
+		}
 		kv, err := OpenKV(data)
 		if err != nil {
 			return err
@@ -146,6 +149,9 @@ func run(ctx context.Context, cmd string, args []string, data string, idx *Index
 		queries := fs.String("queries", "eval/queries.txt", "検索語のファイル(1行1件)")
 		repeat := fs.Int("repeat", 5, "2巡目以降に繰り返す回数")
 		_ = fs.Parse(args)
+		if _, err := idx.Locate(ctx); err != nil {
+			return err
+		}
 		return bench(ctx, idx, *queries, *repeat)
 	}
 	fmt.Fprint(os.Stderr, usage)
@@ -163,6 +169,9 @@ func backfillAll(ctx context.Context, g *Ingestor, urls []string, count int64) {
 }
 
 func status(ctx context.Context, data string, idx *Index) error {
+	if _, err := idx.Locate(ctx); err != nil {
+		return err
+	}
 	st, err := idx.Stats(ctx)
 	if err != nil {
 		return err
@@ -219,7 +228,10 @@ func ingest(ctx context.Context, data string, idx *Index, serving bool, source f
 	go g.logProgress(srcCtx, 10*time.Second)
 	srcErr := make(chan error, 1)
 	go func() {
-		srcErr <- source(srcCtx, g, rebuild.IfNeeded)
+		srcErr <- source(srcCtx, g, func(ctx context.Context) (int64, error) {
+			n, err := rebuild.IfNeeded(ctx)
+			return n, errors.Join(err, g.resumeRenewal(ctx))
+		})
 		close(g.in)
 	}()
 	runErr := g.Run(context.WithoutCancel(ctx))
@@ -273,6 +285,7 @@ func serve(ctx context.Context, data string, idx *Index) error {
 		var wg sync.WaitGroup
 		wg.Go(func() { keepProgress(ctx, data, g.kv, progressEvery) })
 		wg.Go(func() { purgeDaily(ctx, g) })
+		wg.Go(func() { g.keepIndexCurrent(ctx, data) })
 		// 作り直した直後は、索引の件数にまだ表れていない分がある。
 		col.Start(ctx, max(st.Docs, restored))
 		<-ctx.Done()

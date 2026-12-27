@@ -15,6 +15,7 @@ doc_mapping:
     - {name: created_at, type: datetime, input_formats: [unix_timestamp], output_format: unix_timestamp_secs, fast: true}
     - {name: search_text, type: text, tokenizer: {{.Tokenizer}}, record: {{.Record}}, fieldnorms: true, stored: false}
     - {name: raw_event, type: text, indexed: false, stored: true}
+    - {name: flags, type: array<text>, tokenizer: raw, stored: false}
 indexing_settings:
   commit_timeout_secs: 30
   # 投稿はこの単位で圧縮され、1件返すにも1単位を読む。既定の1MBでは、索引がメモリに

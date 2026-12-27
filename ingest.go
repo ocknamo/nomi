@@ -50,6 +50,10 @@ type Ingestor struct {
 	idx    *Index
 	in     chan item
 	queued *semaphore.Weighted // inに入っているイベントの大きさ
+	seen   *repeats
+
+	mu   sync.Mutex // 1回分の保存と、索引の入れ替えを重ねない
+	next *Index     // 作っている途中の新しい索引。届いた投稿はこちらにも入れる
 
 	free     func() (uint64, error) // ディスクの空き。nilなら調べない
 	keep     bool                   // 保存できなくても終わらず、できるようになるまで待つ
@@ -60,7 +64,7 @@ type Ingestor struct {
 }
 
 func NewIngestor(kv *KV, raw *RawWriter, idx *Index) *Ingestor {
-	return &Ingestor{kv: kv, raw: raw, idx: idx, in: make(chan item, batchEvents), queued: semaphore.NewWeighted(queueBytes)}
+	return &Ingestor{kv: kv, raw: raw, idx: idx, in: make(chan item, batchEvents), queued: semaphore.NewWeighted(queueBytes), seen: newRepeats()}
 }
 
 // add は、受け取ったイベントを取り込みの順番待ちに入れる。いっぱいなら空くまで待つ。
@@ -151,6 +155,8 @@ func (g *Ingestor) flush(ctx context.Context, batch []item) error {
 	g.Invalid.Add(int64(len(fresh) - len(valid)))
 	evs := dedupe(valid)
 
+	g.mu.Lock()
+	defer g.mu.Unlock()
 	if err := g.persist(ctx, func() error { return g.raw.Append(evs) }); err != nil {
 		return err
 	}
@@ -158,8 +164,14 @@ func (g *Ingestor) flush(ctx context.Context, batch []item) error {
 	if err != nil {
 		return err
 	}
-	if err := g.persist(ctx, func() error { return g.idx.Ingest(ctx, alive) }); err != nil {
-		return err
+	notes := entries(alive, g.seen)
+	for _, x := range []*Index{g.idx, g.next} {
+		if x == nil {
+			continue
+		}
+		if err := g.persist(ctx, func() error { return x.Ingest(ctx, notes) }); err != nil {
+			return err
+		}
 	}
 	if err := g.kv.Commit(evs, cps); err != nil {
 		return err

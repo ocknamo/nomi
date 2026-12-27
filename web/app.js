@@ -388,7 +388,7 @@ async function loadStats() {
     $("showbridged").hidden = !!s.hides_bridged;
     $("warnings").hidden = !s.warnings;
     $("warnings").replaceChildren(...(s.warnings || []).map((text) => el("li", { textContent: text })));
-    $("version").textContent = s.version === "dev" ? tr("開発版", "Development version") : tr("バージョン ", "Version ") + s.version;
+    $("version").textContent = s.version === "dev" ? tr("開発用", "Development version") : tr("バージョン ", "Version ") + s.version;
     if (read().q) return;
     misses = 0;
     if (s.rebuilding >= 0) say(tr("保存した投稿から索引を作り直しています(" + count(s.rebuilding) + "まで完了)。終わるまで、見つからない投稿があります。", "Rebuilding the index from the stored notes (" + count(s.rebuilding) + " done). Some notes are missing until it finishes."), true);
@@ -400,6 +400,7 @@ async function loadStats() {
       el("span", { textContent: range(x, s.now), title: x.error || "" }))));
     $("goal").textContent = !s.relays.some((x) => x.enabled) ? tr("リレーを選んでいないため、集めるのを止めています。", "No relays are chosen, so nomi is not collecting.")
       : s.target > s.notes ? tr("過去の投稿を、" + count(s.target) + "になるまで集めています。", "Collecting past notes until there are " + count(s.target) + ".") : tr("新着の投稿を集めています。", "Collecting new notes.");
+    if (s.renewing !== undefined) $("goal").textContent += tr("検索の索引を新しくしています(" + s.renewing + "%)。その間も、今までどおり検索できます。", " Renewing the search index (" + s.renewing + "%). Searching works as before meanwhile.");
     $("free").textContent = tr("ディスクの空き ", "Free disk space: ") + number(Math.floor(s.free_bytes / 1e9)) + " GB";
   } catch {
     // 一時的な失敗で表示がちらつかないよう、続けて失敗したときだけ伝える。

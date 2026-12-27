@@ -30,6 +30,7 @@ const kvCacheBytes = 256 << 20
 //	q<id><pubkey>  索引に入った後で削除され、Quickwitから消すのを待つもの。値は受け取った時刻
 //	h<url>, l<url> リレーごとに取得済みの期間の新しい端と古い端
 //	r              作り直しの途中である印。値が1なら、このKVの復元も必要
+//	m<id>, n<id>   索引の入れ替えで、元データを区切った時刻と、済んだ行数(migrate.go)
 type KV struct {
 	db       *pebble.DB
 	readOnly bool
@@ -120,6 +121,10 @@ func (k *KV) SetRebuild(restoreKV bool) error {
 		at = 1
 	}
 	return k.db.Set([]byte{'r'}, timeValue(at), pebble.Sync)
+}
+
+func (k *KV) Forget(edge byte, name string) error {
+	return k.db.Delete(append([]byte{edge}, name...), pebble.Sync)
 }
 
 func (k *KV) ClearRebuild() error { return k.db.Delete([]byte{'r'}, pebble.Sync) }
@@ -299,8 +304,7 @@ func (w *RawWriter) Append(evs []*Event) error {
 		if err := w.Close(); err != nil {
 			return err
 		}
-		name := fmt.Sprintf("%019d.jsonl.zst", time.Now().UnixNano())
-		f, err := os.OpenFile(filepath.Join(w.dir, name), os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o644)
+		f, err := os.OpenFile(filepath.Join(w.dir, rawName(time.Now().UnixNano())), os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o644)
 		if err != nil {
 			return err
 		}
@@ -338,6 +342,9 @@ func (w *RawWriter) Close() error {
 	w.f = nil
 	return err
 }
+
+// rawName は、作った時刻(ナノ秒)から元データのファイル名を決める。名前の順が、書いた順になる。
+func rawName(at int64) string { return fmt.Sprintf("%019d.jsonl.zst", at) }
 
 // RawFiles は元データのファイルを古い順に返す。
 func RawFiles(dataDir string) ([]string, error) {

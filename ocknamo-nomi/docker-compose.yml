@@ -9,12 +9,12 @@ services:
       # 設定の変更だけは、umbrelOSのログインを求める。
       # 2.1.0未満のapp-proxyは復号前の生パスで照合するため、/%73ettings/config のような
       # 別表記がこのブラックリストを素通りする。nomi側(web.go)でも正規表記以外の
-      # /settings/config を拒否して、どの版でも別表記による認証回避を防いでいる。
+      # /settings/config を拒否して、どのバージョンでも別表記による認証回避を防いでいる。
       PROXY_AUTH_WHITELIST: "*"
       PROXY_AUTH_BLACKLIST: "/settings,/settings/*"
 
   server:
-    image: ghcr.io/ocknamo/nomi:0.1.11
+    image: ghcr.io/ocknamo/nomi:0.1.12
     user: "1000:1000"
     restart: on-failure
     # 受け取り済みの投稿を保存し終えてから止まるようにする。
@@ -29,7 +29,7 @@ services:
       # 増やすときは画面で選ぶ。
       NOMI_BACKFILL: "1000000"
       # 投稿の画像を小さくして中継するサーバー。空なら画像を出さない。
-      # 閲覧者のIPアドレスを画像の置き場に渡さない版が動くまで、空にしておく。
+      # 閲覧者のIPアドレスを画像の置き場に渡さないものが動くまで、空にしておく。
       NOMI_IMAGE_OPTIMIZER: ""
       GOMEMLIMIT: 850MiB
     volumes:

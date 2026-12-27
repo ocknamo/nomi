@@ -15,6 +15,8 @@ Browser, Nostr clients ←NIP-50→ nomi (Adapter) ←── Quickwit, Pebble
 
 The raw data is the notes stored exactly as they were received. The index can be rebuilt from it.
 
+When an update changes the fields of the index, nomi builds a new index from the raw data while it keeps searching the current one, and then swaps them. Nothing is collected from the relays again. This needs free disk space of about 1.2 times the current index plus 15 GB. If there is not enough, it does not start, and says so on the page.
+
 Ingestion and the Adapter run in one process, because only one process at a time can open Pebble.
 
 ## Using it on Umbrel
@@ -105,6 +107,7 @@ Deletions (kind 5) are not collected when going back. They are heavy on the rela
 - Of notes with the same text, only the oldest is returned. Notes that differ only in a link count as different notes.
 - One search returns at most ten notes per author. There is no such limit when you filter by `authors`.
 - The search page leaves out notes bridged from other networks (NIP-48) unless you untick “Hide bridged notes”. From a Nostr client, add `bridged:false` to the search terms to leave them out. A setting leaves them out for everyone.
+- Repeated notes appear only when there are not enough other notes. These are the third and later notes by the same author that differ only in digits, such as time signals, and the third and later copies of the same text of 15 characters or more. Filtering by `authors` turns this off.
 - A REQ without `search`, a filter that combines search with tags, and writes are refused.
 
 ## Choosing the tokenizer (Phase 1)

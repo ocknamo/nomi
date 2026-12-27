@@ -78,7 +78,7 @@
 <li>[[<b>検索語を受け取る</b>NIP-50の検索だけに答えます。書き込みや、検索語のない問い合わせは断ります。||<b>Receive the terms</b>nomi answers NIP-50 searches only. Writes, and requests without search terms, are refused.]]</li>
 <li>[[<b>表記を揃える</b>全角と半角、大文字と小文字の違いをなくします。本文も登録時に同じ処理をしています。||<b>Even out the spelling</b>Full-width and half-width forms, and upper and lower case, are treated as the same. The notes went through the same step when they were added.]]</li>
 <li>[[<b>候補を取る</b>Quickwitが関連度順に返します。1文字の検索は新しい順です。||<b>Get the candidates</b>Quickwit returns them by relevance. A search for a single character returns the newest first.]]</li>
-<li>[[<b>余分なものを除く</b>検索語を含まないもの、削除済み、期限切れ、運営者が外した投稿を除きます。同じ本文の投稿は、いちばん古いものだけを残します。検索画面では、ほかのSNSから転送された投稿も除きます。「転送を除く」を外すと出ます。同じ投稿者は10件までですが、投稿者を絞り込むと上限はなくなります。||<b>Remove the extras</b>Notes that do not contain the terms, deleted and expired notes, and notes hidden by the operator are removed. Of notes with the same text, only the oldest stays. The search page also hides notes bridged from other networks, unless you untick “Hide bridged notes”. Each author gets at most ten notes, with no limit when you filter by author.]]</li>
+<li>[[<b>余分なものを除く</b>検索語を含まないもの、削除済み、期限切れ、運営者が外した投稿を除きます。同じ本文の投稿は、いちばん古いものだけを残します。検索画面では、ほかのSNSから転送された投稿も除きます。「転送を除く」を外すと出ます。時報のようなくり返しの投稿は、ほかの投稿で足りないときだけ出します。同じ投稿者は10件までですが、投稿者を絞り込むと上限はなくなります。||<b>Remove the extras</b>Notes that do not contain the terms, deleted and expired notes, and notes hidden by the operator are removed. Of notes with the same text, only the oldest stays. The search page also hides notes bridged from other networks, unless you untick “Hide bridged notes”. Repeated notes, such as time signals, appear only when there are not enough others. Each author gets at most ten notes, with no limit when you filter by author.]]</li>
 <li>[[<b>元の投稿を返す</b>署名付きのまま返すので、クライアント側でも検証できます。||<b>Return the original notes</b>They come with their signatures, so the client can verify them too.]]</li>
 </ol></div>
 
@@ -89,11 +89,11 @@
 <li>[[<b>元データには残る</b>元データは追記だけなので、削除された投稿も残ります。作り直すときに除きます。||<b>Stays in the raw data</b>The raw data is only ever added to, so deleted notes remain there. They are left out when rebuilding.]]</li>
 </ol></div>
 
-<div class="flow"><div><h2>[[作り直す: 元データを読み直して索引を入れ替える||Rebuild: read the raw data again and replace the index]]</h2><p>[[バックアップから戻したときは、起動すると自動で始まります。文字の区切り方を変えるときは、検索を止めて <code>reindex</code> を実行します。||After a restore from a backup, this starts by itself when nomi starts. To change how text is split, stop the search and run <code>reindex</code>.]]</p></div>
+<div class="flow"><div><h2>[[作り直す: 元データを読み直して索引を入れ替える||Rebuild: read the raw data again and replace the index]]</h2><p>[[バックアップから戻したときは、起動すると自動で始まります。更新で索引の項目が変わったときは、今の索引で検索を続けながら新しい索引を作り、できたら入れ替えます。||After a restore from a backup, this starts by itself when nomi starts. When an update changes the fields of the index, nomi keeps searching the current index while it builds a new one, and then switches.]]</p></div>
 <ol>
 <li>[[<b>足りないものを見分ける</b>元データがあるのに索引やPebbleがなければ、作り直しを始めます。途中で止まっても、次の起動で最初からやり直します。||<b>See what is missing</b>If there is raw data but no index or no Pebble, rebuilding begins. If it stops partway, it starts over the next time nomi starts.]]</li>
 <li>[[<b>元データを最初から読む</b>重複と削除済みを除きます。||<b>Read the raw data from the beginning</b>Duplicates and deleted notes are left out.]]</li>
-<li>[[<b>空の索引に登録し直す</b>1,003万件で14分24秒でした。その間も検索画面は開けますが、見つからない投稿があります。||<b>Add everything to an empty index</b>This took 14 minutes and 24 seconds for 10.03 million notes. The search page works meanwhile, but some notes are missing.]]</li>
+<li>[[<b>空の索引に登録し直す</b>1,003万件で14分24秒でした。索引を失ったときは、その間に見つからない投稿があります。||<b>Add everything to an empty index</b>This took 14 minutes and 24 seconds for 10.03 million notes. If the index was lost, some notes are missing until it finishes.]]</li>
 <li>[[<b>Pebbleも戻す</b>既読ID、削除、リレーごとの進み具合が戻り、続きから取り込みます。||<b>Restore Pebble too</b>The IDs, the deletions and the progress for each relay come back, and collecting continues from there.]]</li>
 </ol></div>
 </div></section>

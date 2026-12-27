@@ -108,11 +108,15 @@ func eval(ctx context.Context, data string, kv *KV, base, queryFile string, toke
 		if err != nil {
 			return err
 		}
+		if _, err := x.Locate(ctx); err != nil {
+			return err
+		}
 		st, err := x.Stats(ctx)
 		if err != nil {
 			return err
 		}
-		if st.Docs != int64(docs) {
+		// 入れ替えた索引には、終わりを待つための目印が1件入っている(Index.settle)。
+		if extra := st.Docs - int64(docs); extra < 0 || extra > 1 {
 			return fmt.Errorf("%sの公開済み件数は%d件で、元データと一致しない(索引の確定を待つか、reindexする)", x.ID(), st.Docs)
 		}
 		ss, lat, err := evalIndex(ctx, x, qs)
@@ -247,6 +251,9 @@ func findTruth(data string, kv *KV, qs []*evalQuery) (int, error) {
 						continue
 					}
 					text := Normalize(e.Content)
+					if text == "" || len(line) > maxEventBytes { // 索引に入れないもの
+						continue
+					}
 					var match []*evalQuery
 					for _, q := range qs {
 						if ContainsAll(text, q.terms) {

@@ -41,10 +41,11 @@ func Purge(ctx context.Context, kv *KV, idx *Index, before int64) error {
 
 // purgeDaily は1日1回Purgeを行う。前回の時刻をKVに残し、再起動しても回数を増やさない。
 // 消すには索引を書き直す余地が要るため、ディスクの空きが足りない間は見送る。
+// 索引を入れ替える間も、新しい索引に消し残しが出ないように、終わるまで待つ。
 func purgeDaily(ctx context.Context, g *Ingestor) {
 	kv, idx := g.kv, g.idx
 	for ; ctx.Err() == nil; _ = sleep(ctx, 10*time.Minute) {
-		if free, err := g.free(); kv.readOnly || (err == nil && free < resumeBytes) {
+		if free, err := g.free(); kv.readOnly || (err == nil && free < resumeBytes) || g.renewing() {
 			continue
 		}
 		last, _, err := kv.Checkpoint('p', "")
