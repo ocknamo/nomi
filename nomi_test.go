@@ -896,9 +896,9 @@ func TestLinkPreview(t *testing.T) {
 		page string
 		want []string
 	}{
-		{get("/", "search.example.com", "CF-Connecting-IP", "192.0.2.1"), []string{`content="https://search.example.com/og.png"`, `content="https://search.example.com/"`, `content="nomi - Nostrの全文検索"`}},
+		{get("/", "search.example.com", "CF-Connecting-IP", "192.0.2.1"), []string{`content="https://search.example.com/og.png"`, `content="https://search.example.com/"`, `content="nomi - Nostrの全文検索"`, `src="app.js?v=dev"`, `href="style.css?v=dev"`}},
 		{get("/?q=x", "umbrel.local:7777"), []string{`content="http://umbrel.local:7777/og.png"`}},
-		{get("/about/", "a.example", "X-Forwarded-Proto", "https"), []string{`content="https://a.example/og.png"`, `content="https://a.example/about/"`, `content="nomiのしくみ"`}},
+		{get("/about/", "a.example", "X-Forwarded-Proto", "https"), []string{`content="https://a.example/og.png"`, `content="https://a.example/about/"`, `content="nomiのしくみ"`, `src="about.js?v=dev"`, `href="about.css?v=dev"`}},
 	} {
 		for _, want := range c.want {
 			if !strings.Contains(c.page, want) {
@@ -1225,4 +1225,110 @@ func TestFatalKeepsTheCause(t *testing.T) {
 		}
 	}()
 	quietLogger{}.Fatalf("%s", fmt.Errorf("MANIFEST: %w", syscall.ENOSPC))
+}
+
+// 画像は、決めた中継サーバーからだけ読み込む。
+func TestImageServer(t *testing.T) {
+	for s, ok := range map[string]bool{
+		"": true, "https://img.example.com/image/": true, "https://img.example.com:8443/": true,
+		"http://img.example.com/image/": false, "https://img.example.com/image": false, "https://a.example/ https://b.example/": false,
+		"https://a.example/;script-src *": false, `https://a.example/"><script>/`: false, "https://*.example/": false,
+	} {
+		if got, err := imageServer(s); (err == nil) != ok || (ok && got != s) || (!ok && got != "") {
+			t.Errorf("%q: %q (%v)", s, got, err)
+		}
+	}
+	const base = "https://img.example.com/image/"
+	for _, set := range []string{"", base} {
+		t.Setenv("NOMI_IMAGE_OPTIMIZER", set)
+		h := NewWeb(NewAdapter(&fakeSearch{}, fakeDel{}, nil), func(context.Context) (webStats, error) { return webStats{}, nil }, nil)
+		for _, path := range []string{"/", "/about/"} {
+			w := httptest.NewRecorder()
+			h.ServeHTTP(w, httptest.NewRequest("GET", path, nil))
+			allowed := strings.Contains(w.Header().Get("Content-Security-Policy"), "img-src 'self' "+base+";")
+			if want := set != "" && path == "/"; allowed != want {
+				t.Errorf("%q %s: images allowed = %v", set, path, allowed)
+			}
+			if path == "/" && !strings.Contains(w.Body.String(), `<meta name="images" content="`+set+`">`) {
+				t.Errorf("%q: the page does not know the server", set)
+			}
+		}
+	}
+}
+
+// 転送された投稿は、設定したときだけ除く。大半が転送でも、残りで件数を埋める。
+func TestHideBridged(t *testing.T) {
+	bridged := func(i int) *Event {
+		return signed(t, keyB, 1, fmt.Sprint("猫の転送", i), nostr.Tag{"proxy", fmt.Sprint("https://example.com/", i), "activitypub"})
+	}
+	var hits []*Event
+	for i := range 40 {
+		hits = append(hits, bridged(i))
+	}
+	hits = append(hits, signed(t, keyA, 1, "猫1"), signed(t, keyA, 1, "猫2"))
+	for _, c := range []struct {
+		search   string
+		operator bool
+		hide     bool
+	}{{"猫", false, false}, {"猫", true, true}, {"猫 bridged:false", false, true}, {"猫 bridged:true", false, false}} {
+		hide := c.hide
+		a := NewAdapter(&fakeSearch{hits: hits}, fakeDel{}, func() *site { return newSite(settings{HideBridged: c.operator}) })
+		f, err := parseFilter(fmt.Appendf(nil, `{"search":%q,"limit":10}`, c.search))
+		if err != nil || !slices.Equal(f.Terms, []string{"猫"}) {
+			t.Fatalf("%s: terms = %q (%v)", c.search, f.Terms, err)
+		}
+		got, _, err := a.search(context.Background(), f, time.Now())
+		if err != nil {
+			t.Fatal(err)
+		}
+		n := 0
+		for _, e := range got {
+			if e.Bridged() {
+				n++
+			}
+		}
+		if hide && (n != 0 || len(got) != 2) || !hide && n == 0 {
+			t.Errorf("%+v: %d of %d are bridged", c, n, len(got))
+		}
+	}
+	s, err := settings{Relays: []string{"wss://a"}, HideBridged: true}.check()
+	if err != nil || !s.HideBridged {
+		t.Errorf("the setting was dropped: %+v (%v)", s, err)
+	}
+}
+
+// 範囲を広げて探す途中で時間が切れても、見つかった分は返す。
+func TestPartialResults(t *testing.T) {
+	first := []Hit{}
+	for i := range 20 {
+		e := signed(t, keyA, 1, fmt.Sprint("猫", i), nostr.Tag{"proxy", "https://example.com/", "rss"})
+		if i == 0 {
+			e = signed(t, keyA, 1, "猫だけ")
+		}
+		first = append(first, Hit{ID: e.ID, RawEvent: string(e.Raw)})
+	}
+	slow := searchFunc(func(ctx context.Context, from, size int) ([]Hit, error) {
+		if from == 0 {
+			return first[:size], nil
+		}
+		<-ctx.Done()
+		return nil, fmt.Errorf("quickwit: %w", ctx.Err())
+	})
+	ctx, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
+	defer cancel()
+	f := &filter{Query: Query{Terms: []string{"猫"}}, limit: 10, hideBridged: true}
+	if got, _, err := NewAdapter(slow, fakeDel{}, nil).search(ctx, f, time.Now()); err != nil || len(got) != 1 {
+		t.Errorf("got %d notes (%v), want 1", len(got), err)
+	}
+	// 何も見つからないうちに時間が切れたら、失敗として伝える。
+	none := searchFunc(func(ctx context.Context, _, _ int) ([]Hit, error) { <-ctx.Done(); return nil, ctx.Err() })
+	if _, _, err := NewAdapter(none, fakeDel{}, nil).search(ctx, f, time.Now()); err == nil {
+		t.Error("a timeout looked like an empty result")
+	}
+}
+
+type searchFunc func(ctx context.Context, from, size int) ([]Hit, error)
+
+func (f searchFunc) Search(ctx context.Context, _ Query, from, size int) ([]Hit, error) {
+	return f(ctx, from, size)
 }

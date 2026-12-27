@@ -108,3 +108,13 @@ func (e *Event) DeletedIDs() []string {
 	}
 	return ids
 }
+
+// Bridged は、ほかのSNSやサイトから転送された投稿かを返す(NIP-48)。
+func (e *Event) Bridged() bool {
+	for _, t := range e.Tags {
+		if len(t) > 0 && t[0] == "proxy" {
+			return true
+		}
+	}
+	return false
+}

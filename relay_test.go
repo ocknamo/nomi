@@ -398,7 +398,7 @@ func TestRelaySettings(t *testing.T) {
 	}
 
 	code, body := put(fmt.Sprintf(`{"relays":[%q,%q],"target":1000}`, urls[1]+"/", urls[1]), web.URL)
-	if want := fmt.Sprintf(`{"relays":[%q],"target":1000,"contact":"","hidden":[]}`, urls[1]); code != 200 || body != want {
+	if want := fmt.Sprintf(`{"relays":[%q],"target":1000,"contact":"","hidden":[],"hide_bridged":false}`, urls[1]); code != 200 || body != want {
 		t.Errorf("put: %d %s, want %s", code, body, want)
 	}
 	until("the switch", func() bool { return g.Notes.Load() == 2 && open() == [2]int{0, 1} })

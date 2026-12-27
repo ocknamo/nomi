@@ -26,6 +26,8 @@ button, select { font: inherit; color: inherit; cursor: pointer; }
 #go { flex: none; border: 0; padding: 0 22px; background: var(--key); color: var(--keyink); font-weight: 700; }
 .opts { display: flex; flex-wrap: wrap; gap: 8px 16px; align-items: center; margin-top: 12px; font-size: 14px; }
 select { height: 44px; margin-left: 4px; padding: 0 8px; border: 1.5px solid var(--key); border-radius: 0; background: var(--box); font-size: 16px; }
+.switch { display: flex; align-items: center; gap: 8px; min-height: 44px; cursor: pointer; }
+.switch input { width: 22px; height: 22px; margin: 0; accent-color: var(--key); }
 #dates { display: flex; align-items: center; gap: 6px; }
 #dates input { height: 44px; padding: 0 8px; border: 1.5px solid var(--key); border-radius: 0; background: var(--box); color: inherit; font: inherit; font-size: 16px; }
 #dates input:focus-visible { outline: 3px solid var(--key); outline-offset: 2px; }
@@ -52,6 +54,9 @@ main { padding-bottom: 32px; }
 .meta a { padding: 6px 0; margin-left: auto; }
 .text { margin: 2px 0 0; white-space: pre-wrap; overflow-wrap: anywhere; position: relative; }
 .text.cut { max-height: 11.9em; overflow: hidden; }
+.pics { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; }
+.pics a { max-width: 100%; font-size: 14px; overflow-wrap: anywhere; }
+.pics img { display: block; height: 200px; min-width: 90px; max-width: 100%; object-fit: cover; background: var(--field); }
 mark { background: var(--hit); color: inherit; padding-inline: 1px; }
 #results.busy { opacity: .45; }
 @media (max-width: 480px) { #go { padding: 0 16px; } }
@@ -87,5 +92,7 @@ h3 { font-size: 16px; line-height: 1.5; margin: 0 0 6px; }
 .field { width: 100%; padding: 10px 12px; border: 2px solid var(--key); border-radius: 0; background: var(--box); color: inherit; font: inherit; overflow-wrap: anywhere; }
 .field:focus { outline: 3px solid var(--key); outline-offset: 2px; }
 textarea.field { min-height: 7em; resize: vertical; font-size: 14px; }
+.check { display: flex; gap: 12px; align-items: center; min-height: 44px; cursor: pointer; }
+.check input { flex: none; width: 24px; height: 24px; margin: 0; accent-color: var(--key); }
 #save { width: 100%; min-height: 52px; border: 0; background: var(--key); color: var(--keyink); font-weight: 700; }
 #save:disabled { opacity: .45; cursor: default; }

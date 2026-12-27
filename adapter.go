@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"log"
 	"net/http"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -24,7 +25,8 @@ const (
 	maxSearchLen = 256 // 検索語の長さの上限(バイト)
 	maxListLen   = 500 // ids、authorsの要素数の上限
 	maxFilters   = 5
-	maxRounds    = 5 // 除外で件数が足りないときに追加取得する回数の上限
+	maxRounds    = 5   // 除外で件数が足りないときに追加取得する回数の上限
+	maxHits      = 400 // 1回の問い合わせで取る件数の上限
 	maxConns     = 1000
 	maxPerClient = 10 // 1人の訪問者が同時に張れる接続
 	maxSearches  = 4  // 同時に動かす検索。Umbrel Homeのコア数に合わせている
@@ -35,6 +37,7 @@ const (
 	reqBurst       = 20
 	msgPerSec      = 50 // 検索しないメッセージも含めた、接続ごとの上限
 	searchTimeout  = 10 * time.Second
+	searchWiden    = 2 * time.Second // これより長くかかっていたら、範囲を広げて探すのをやめる
 )
 
 // Searcher はIndexのうちAdapterが使う部分。
@@ -331,8 +334,9 @@ func (a *Adapter) enter(ctx context.Context, who *client) (leave func()) {
 
 type filter struct {
 	Query
-	limit int
-	empty bool // 対象外のkindなど、必ず0件になる
+	limit       int
+	empty       bool // 対象外のkindなど、必ず0件になる
+	hideBridged bool // ほかのSNSから転送された投稿を除く
 }
 
 func parseFilter(raw []byte) (*filter, error) {
@@ -371,6 +375,8 @@ func parseFilter(raw []byte) (*filter, error) {
 	}
 	out := &filter{limit: defaultLimit}
 	out.Terms = QueryTerms(f.Search)
+	// NIP-50では、キーと値の組で検索の仕方を足せる。知らないものはQueryTermsが無視する。
+	out.hideBridged = slices.Contains(strings.Fields(f.Search), "bridged:false")
 	out.IDs, out.Authors, out.Since, out.Until = f.IDs, f.Authors, f.Since, f.Until
 	if f.Limit != nil {
 		out.limit = min(*f.Limit, maxLimit)
@@ -406,13 +412,19 @@ func (a *Adapter) search(ctx context.Context, f *filter, now time.Time) (out []*
 	ids := map[string]bool{}
 	texts := map[[32]byte]int{} // 本文のハッシュと、outの中の位置
 	perAuthor := map[string]int{}
-	size := f.limit * 2
 	info, q := a.site(), f.Query
+	hideBridged := f.hideBridged || info.hideBridged
+	from, size := 0, f.limit*2
+	began := time.Now()
 	q.NotAuthors = info.hiddenAuthors
 	for rounds < maxRounds && len(out) < f.limit {
-		hits, err := a.idx.Search(ctx, q, rounds*size, size)
+		hits, err := a.idx.Search(ctx, q, from, size)
 		rounds++
 		if err != nil {
+			// 広げて探している途中で時間が切れたら、見つかった分を返す。
+			if len(out) > 0 && errors.Is(err, context.DeadlineExceeded) {
+				break
+			}
 			return nil, rounds, err
 		}
 		for i, h := range hits {
@@ -431,7 +443,7 @@ func (a *Adapter) search(ctx context.Context, f *filter, now time.Time) (out []*
 				continue
 			}
 			// 2-gramのANDは「東京 京都」を「東京都」に一致させるため、本文で確かめる。
-			if !ContainsAll(Normalize(e.Content), f.Terms) || e.Expired(now) || info.hides(e.ID, e.PubKey) {
+			if !ContainsAll(Normalize(e.Content), f.Terms) || e.Expired(now) || info.hides(e.ID, e.PubKey) || (hideBridged && e.Bridged()) {
 				continue
 			}
 			text := textKey(e.Content)
@@ -461,9 +473,11 @@ func (a *Adapter) search(ctx context.Context, f *filter, now time.Time) (out []*
 			texts[text] = len(out)
 			out = append(out, e)
 		}
-		if len(hits) < size {
+		if len(hits) < size || time.Since(began) > searchWiden {
 			break
 		}
+		// 足りないときほど、範囲を広げて取り直す。
+		from, size = from+size, min(size*2, maxHits)
 	}
 	return out, rounds, nil
 }

@@ -6,7 +6,7 @@ storage:
   dataRoot: data
 category: social
 name: nomi
-version: "0.1.9"
+version: "0.1.10"
 tagline: Nostrの投稿を手元で全文検索
 description: >-
   Nostrの通常投稿(kind 1)をリレーから集め、このUmbrelの中だけで全文検索できるようにします。
@@ -20,25 +20,19 @@ description: >-
 
   最初は過去の投稿を100万件まで集めます。件数と、集めるリレーは画面で変えられます。
 releaseNotes: >-
-  ディスクの空きが少なくなっても、検索は使えるようにしました。空きが2GBを切ると取り込みを止めて画面で知らせ、3GBまで戻ると続きから再開します。
+  検索画面では、ほかのSNSから転送された投稿を最初から除くようにしました。「転送を除く」を外すと、これまでどおり出ます。Nostrクライアントからの検索は変わりません。設定画面で、誰の検索でも除くようにもできます。
 
 
-  重い検索の途中で別の言葉を入れたとき、前の検索が終わるのを待たなくなりました。
-
-
-  混み合ったときに、画面の表示が遅れたり、メモリを使いすぎたりする不具合を直しました。
+  Cloudflareを通して公開しているときに、更新したあとも古い画面がしばらく残る不具合を直しました。
 
 
   [English]
 
 
-  Search keeps working when the disk is nearly full. Below 2 GB of free space, nomi stops collecting and tells you on the page. It picks up where it left off once 3 GB is free.
+  The search page now leaves out posts bridged from other networks. Untick 転送を除く to see them. Searches from Nostr clients are unchanged unless you turn this on for everyone in the settings.
 
 
-  A new search no longer waits for a slow one before it.
-
-
-  Fixed delays on the page and high memory use under heavy load.
+  Fixed old pages lingering for hours after an update when published through Cloudflare.
 developer: ocknamo
 website: https://github.com/ocknamo/nomi
 dependencies: []

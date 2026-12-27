@@ -10,6 +10,7 @@ import (
 	"log"
 	"net"
 	"net/http"
+	"net/url"
 	"os"
 	"path"
 	"regexp"
@@ -24,6 +25,7 @@ var webFiles embed.FS
 
 // webCSP は、画面が自分自身のファイルと検索だけを使うように制限する。
 // 投稿の本文に何が書かれていても、外部への読み込みやスクリプトの実行は起きない。
+// 例外は検索画面の画像で、決めた中継サーバーからだけ読み込む(imageServer)。
 const webCSP = "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; connect-src 'self'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'"
 
 type webStats struct {
@@ -36,7 +38,9 @@ type webStats struct {
 	Contact    string       `json:"contact,omitempty"`
 	Version    string       `json:"version"`
 	Warnings   []string     `json:"warnings,omitempty"`
-	Public     bool         `json:"public,omitempty"` // 外から見ている。運営に関わる情報は出さない
+	// 転送された投稿を運営者が外している。画面では、外すかどうかを選べないようにする。
+	HidesBridged bool `json:"hides_bridged,omitempty"`
+	Public       bool `json:"public,omitempty"` // 外から見ている。運営に関わる情報は出さない
 }
 
 // NewWeb は検索画面と設定画面を返す。WebSocketとNIP-11の要求はrelayに渡す。
@@ -46,10 +50,18 @@ func NewWeb(relay http.Handler, stats func(context.Context) (webStats, error), c
 	static := http.FileServerFS(files)
 	pages := map[string][]byte{}
 	for _, dir := range []string{"/", "/about/"} {
-		pages[dir], _ = fs.ReadFile(files, strings.TrimPrefix(dir+"index.html", "/"))
+		page, _ := fs.ReadFile(files, strings.TrimPrefix(dir+"index.html", "/"))
+		// Cloudflareはno-cacheを上書きして、スクリプトとCSSをブラウザに数時間覚えさせる。
+		// 更新したら別のURLになるようにして、古いものと新しいHTMLが混ざらないようにする。
+		pages[dir] = bytes.ReplaceAll(page, []byte("{{v}}"), []byte(url.QueryEscape(version)))
 	}
 	config := http.NewCrossOriginProtection().Handler(configAPI(c, splitConfigHosts(os.Getenv("NOMI_ALLOWED_HOSTS"))))
 	cached := cacheStats(stats, 5*time.Second)
+	images, err := imageServer(os.Getenv("NOMI_IMAGE_OPTIMIZER"))
+	if err != nil {
+		log.Printf("NOMI_IMAGE_OPTIMIZER: %v: 画像を出さずに続ける", err)
+	}
+	pages["/"] = bytes.Replace(pages["/"], []byte("{{images}}"), []byte(images), 1)
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if strings.EqualFold(r.Header.Get("Upgrade"), "websocket") || strings.Contains(r.Header.Get("Accept"), "application/nostr+json") {
 			relay.ServeHTTP(w, r)
@@ -77,6 +89,9 @@ func NewWeb(relay http.Handler, stats func(context.Context) (webStats, error), c
 				static.ServeHTTP(w, r)
 				return
 			}
+			if images != "" && r.URL.Path == "/" {
+				h.Set("Content-Security-Policy", strings.Replace(webCSP, "img-src 'self'", "img-src 'self' "+images, 1))
+			}
 			h.Set("Content-Type", "text/html; charset=utf-8")
 			_, _ = w.Write(bytes.Replace(page, []byte("{{ogp}}"), ogp(r), 1))
 			return
@@ -93,6 +108,17 @@ func NewWeb(relay http.Handler, stats func(context.Context) (webStats, error), c
 		h.Set("Content-Type", "application/json")
 		_ = json.NewEncoder(w).Encode(st)
 	})
+}
+
+var imageServerRe = regexp.MustCompile(`^https://[a-z0-9.-]+(:[0-9]+)?/([A-Za-z0-9._~-]+/)*$`)
+
+// imageServer は、投稿の画像を小さくして中継するサーバー(nostr-image-optimizer)のURLを確かめる。
+// 空なら、画像を出さない。CSPとHTMLにそのまま書くため、使える文字を絞る。
+func imageServer(s string) (string, error) {
+	if s != "" && !imageServerRe.MatchString(s) {
+		return "", fmt.Errorf("https:// で始まり / で終わるURLではありません: %.200q", s)
+	}
+	return s, nil
 }
 
 var hostRe = regexp.MustCompile(`^[a-z0-9.-]+(:[0-9]+)?$`)
@@ -279,7 +305,7 @@ func statsOf(data string, idx *Index, c *Collector) func(context.Context) (webSt
 		return webStats{
 			Notes: st.Docs, Rebuilding: rebuilt.Load(), FreeBytes: free, Now: time.Now().Unix(),
 			Target: set.Target, Relays: relays, Contact: set.Contact, Version: version,
-			Warnings: currentWarnings(),
+			Warnings: currentWarnings(), HidesBridged: set.HideBridged,
 		}, err
 	}
 }

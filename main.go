@@ -40,6 +40,7 @@ const usage = `usage: nomi <command> [flags]
   NOMI_LISTEN     待ち受けアドレス(既定 127.0.0.1:7777)
   NOMI_ALLOWED_HOSTS 設定を開けるHostの追加(カンマ区切り)。既定は手元から届くHostのみ
   NOMI_RELAYS     取得元リレーのURL(カンマ区切り)。画面で選ぶと、そちらを優先する
+  NOMI_IMAGE_OPTIMIZER 投稿の画像を小さくして中継するサーバーのURL(既定は空 = 画像を出さない)
   NOMI_BACKFILL   serve中に、索引がこの件数になるまで過去に遡って取り込む(既定 0 = 遡らない)。画面で選ぶと、そちらを優先する
 `
 

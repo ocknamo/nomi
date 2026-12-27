@@ -5,8 +5,9 @@
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>nomi - Nostrの全文検索</title>
 <meta name="description" content="Nostrの投稿を全文検索できます。日本語は1文字から探せます。">
-{{ogp}}<link rel="icon" href="icon.svg" type="image/svg+xml">
-<link rel="stylesheet" href="style.css">
+{{ogp}}<meta name="images" content="{{images}}">
+<link rel="icon" href="icon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="style.css?v={{v}}">
 </head>
 <body>
 <header>
@@ -34,6 +35,8 @@
             <option value="new">新しい順</option>
           </select>
         </label>
+        <label id="showpics" class="switch" hidden><input id="pics" type="checkbox"> 画像を表示</label>
+        <label id="showbridged" class="switch" title="MastodonやBlueskyなどから自動で転送された投稿を除きます"><input id="nobridged" type="checkbox"> 転送を除く</label>
         <span id="dates" hidden>
           <input id="from" name="from" type="date" aria-label="この日から">
           <span>〜</span>
@@ -68,6 +71,6 @@
   <span id="version"></span>
 </footer>
 <noscript><p class="in">検索にはJavaScriptが必要です。</p></noscript>
-<script type="module" src="app.js"></script>
+<script type="module" src="app.js?v={{v}}"></script>
 </body>
 </html>

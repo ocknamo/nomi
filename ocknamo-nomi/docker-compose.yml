@@ -14,7 +14,7 @@ services:
       PROXY_AUTH_BLACKLIST: "/settings,/settings/*"
 
   server:
-    image: ghcr.io/ocknamo/nomi:0.1.9
+    image: ghcr.io/ocknamo/nomi:0.1.10
     user: "1000:1000"
     restart: on-failure
     # 受け取り済みの投稿を保存し終えてから止まるようにする。
@@ -28,6 +28,9 @@ services:
       # 最初に集める件数。入れた人の数だけリレーに負担がかかるため、控えめにする。
       # 増やすときは画面で選ぶ。
       NOMI_BACKFILL: "1000000"
+      # 投稿の画像を小さくして中継するサーバー。空なら画像を出さない。
+      # 閲覧者のIPアドレスを画像の置き場に渡さない版が動くまで、空にしておく。
+      NOMI_IMAGE_OPTIMIZER: ""
       GOMEMLIMIT: 850MiB
     volumes:
       - ${APP_DATA_DIR}/data/nomi:/data

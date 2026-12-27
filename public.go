@@ -96,10 +96,11 @@ type site struct {
 	contact       string
 	hidden        map[string]bool // 投稿は "e"+ID、投稿者は "p"+公開鍵
 	hiddenAuthors []string
+	hideBridged   bool
 }
 
 func newSite(s settings) *site {
-	out := &site{contact: s.Contact, hidden: map[string]bool{}}
+	out := &site{contact: s.Contact, hidden: map[string]bool{}, hideBridged: s.HideBridged}
 	for _, h := range s.Hidden {
 		_, id, author, err := parseHidden(h)
 		if err != nil {
