@@ -48,7 +48,7 @@ func (b *backoff) next() time.Duration {
 func (b *backoff) reset() { b.last = 0 }
 
 // 空きがこれを下回ったら遡るのをやめる。索引をまとめ直す余地と、同じSSDを使う
-// ほかのアプリの分を残す。新着の購読は量が少ないため続ける。
+// ほかのアプリの分を残す。新着の購読は量が少ないため、pauseBytesを切るまで続ける。
 var minFreeBytes uint64 = 20 << 30
 
 /* 接続 */
@@ -210,8 +210,8 @@ type page struct {
 // held は、この範囲をすでに取得済みとみなせるかを返す。
 func (p page) held() bool { return p.seen*5 >= len(p.times)*4 }
 
-// page はsinceからuntilまでの新しいほうから、最大limit件を読む。outがnilなら、読むだけで捨てる。
-func (c *relayConn) page(ctx context.Context, kinds []int, since, until int64, limit int, has func(id string) bool, out chan<- item) (p page, err error) {
+// page はsinceからuntilまでの新しいほうから、最大limit件を読む。gがnilなら、読むだけで捨てる。
+func (c *relayConn) page(ctx context.Context, kinds []int, since, until int64, limit int, has func(id string) bool, g *Ingestor) (p page, err error) {
 	f := map[string]any{"kinds": kinds, "until": until, "limit": limit}
 	if since > 0 {
 		f["since"] = since
@@ -229,10 +229,10 @@ func (c *relayConn) page(ctx context.Context, kinds []int, since, until int64, l
 				p.seen++
 			}
 		}
-		if out == nil {
+		if g == nil {
 			return nil
 		}
-		return push(ctx, out, item{raw: raw})
+		return g.add(ctx, raw)
 	}, f)
 	if err == nil {
 		err = c.wait(ctx, s)
@@ -391,7 +391,7 @@ func (r *Relay) begin(ctx context.Context) error {
 // follow は新着を購読し、切断や停止の間に届いた分を遡って埋める。
 func (r *Relay) follow(ctx context.Context, c *relayConn) error {
 	live, err := c.open(ctx, "live", func(raw json.RawMessage) error {
-		return push(ctx, r.g.in, item{raw: raw})
+		return r.g.add(ctx, raw)
 	}, map[string]any{"kinds": []int{1, 5}, "since": r.since - 60})
 	if err != nil {
 		return err
@@ -447,8 +447,10 @@ func (r *Relay) keepAlive(ctx context.Context, c *relayConn, caughtUp <-chan str
 func (r *Relay) wantsPast() bool { return !r.pastDone && r.g.Notes.Load() < r.target }
 
 func (r *Relay) roomLeft() bool {
-	free, err := freeBytes(r.g.dir)
-	if err == nil && free < minFreeBytes {
+	if r.g.free == nil {
+		return true
+	}
+	if free, err := r.g.free(); err == nil && free < minFreeBytes {
 		log.Printf("%s: ディスクの空きが%dGBを切ったため、遡るのを止める", r.url, minFreeBytes>>30)
 		r.pastDone = true
 		return false
@@ -485,7 +487,7 @@ func (r *Relay) backfill(ctx context.Context, c *relayConn) error {
 // 1ページ終えるごとにonPageを呼び、falseが返れば止める。
 func (r *Relay) pageBack(ctx context.Context, c *relayConn, kinds []int, sp *span, onPage func(p page) bool) error {
 	for empty := 0; sp.to >= sp.from; {
-		p, err := r.fetch(ctx, c, kinds, *sp, pageLimit, r.g.in)
+		p, err := r.fetch(ctx, c, kinds, *sp, pageLimit, r.g)
 		if err != nil {
 			return err
 		}
@@ -513,11 +515,11 @@ func (r *Relay) pageBack(ctx context.Context, c *relayConn, kinds []int, sp *spa
 }
 
 // fetch は1ページ取り、続けて要求しないように休む。断られたら待ってやり直す。
-func (r *Relay) fetch(ctx context.Context, c *relayConn, kinds []int, sp span, limit int, out chan<- item) (page, error) {
+func (r *Relay) fetch(ctx context.Context, c *relayConn, kinds []int, sp span, limit int, g *Ingestor) (page, error) {
 	has := func(id string) bool { ok, _ := r.g.kv.Seen(id); return ok }
 	for retry := rejectedWait; ; {
 		began := time.Now()
-		p, err := c.page(ctx, kinds, sp.from, sp.to, limit, has, out)
+		p, err := c.page(ctx, kinds, sp.from, sp.to, limit, has, g)
 		if errors.Is(err, errRejected) {
 			// 張り直すとかえって負荷になるため、つないだまま待ってからやり直す。
 			wait := retry.next()
@@ -552,7 +554,7 @@ func (r *Relay) advance(ctx context.Context, c *relayConn, kinds []int, sp span,
 		var found page
 		for try := 0; try < 2 && len(found.times) == 0; try++ {
 			// 端のイベントは手元にあるため、それより古いものがあるかを見る。
-			if found, err = r.fetch(ctx, c, kinds, span{hole.from, hole.to - 1}, pageLimit, r.g.in); err != nil {
+			if found, err = r.fetch(ctx, c, kinds, span{hole.from, hole.to - 1}, pageLimit, r.g); err != nil {
 				return 0, err
 			}
 		}

@@ -40,8 +40,13 @@ func Purge(ctx context.Context, kv *KV, idx *Index, before int64) error {
 }
 
 // purgeDaily は1日1回Purgeを行う。前回の時刻をKVに残し、再起動しても回数を増やさない。
-func purgeDaily(ctx context.Context, kv *KV, idx *Index) {
-	for ctx.Err() == nil {
+// 消すには索引を書き直す余地が要るため、ディスクの空きが足りない間は見送る。
+func purgeDaily(ctx context.Context, g *Ingestor) {
+	kv, idx := g.kv, g.idx
+	for ; ctx.Err() == nil; _ = sleep(ctx, 10*time.Minute) {
+		if free, err := g.free(); kv.readOnly || (err == nil && free < resumeBytes) {
+			continue
+		}
 		last, _, err := kv.Checkpoint('p', "")
 		if now := time.Now(); err == nil && now.Sub(time.Unix(last, 0)) >= purgeEvery {
 			if err = Purge(ctx, kv, idx, now.Add(-purgeDelay).Unix()); err == nil {
@@ -51,6 +56,5 @@ func purgeDaily(ctx context.Context, kv *KV, idx *Index) {
 		if err != nil && ctx.Err() == nil {
 			log.Printf("purge: %v", err)
 		}
-		_ = sleep(ctx, 10*time.Minute)
 	}
 }

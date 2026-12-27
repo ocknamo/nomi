@@ -7,6 +7,7 @@ require (
 	github.com/coder/websocket v1.8.17
 	github.com/klauspost/compress v1.21.0
 	github.com/nbd-wtf/go-nostr v0.52.3
+	golang.org/x/sync v0.25.0
 	golang.org/x/text v0.45.0
 	golang.org/x/time v0.3.0
 )

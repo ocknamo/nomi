@@ -298,7 +298,8 @@ func TestBackfillInterruptedAtCheckpoint(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer kv.Close()
-	g := &Ingestor{kv: kv, in: make(chan item)}
+	g := NewIngestor(kv, nil, nil)
+	g.in = make(chan item)
 	r := &Relay{g: g, url: "ws" + strings.TrimPrefix(rs.URL, "http"), target: 1000}
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
@@ -692,7 +693,8 @@ func TestHungRelayIsDropped(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		g := &Ingestor{kv: kv, in: make(chan item, 5)}
+		g := NewIngestor(kv, nil, nil)
+		g.in = make(chan item, 5)
 		ctx, cancel := context.WithTimeout(context.Background(), 1500*time.Millisecond)
 		began := time.Now()
 		err = (&Relay{g: g, url: "ws" + strings.TrimPrefix(srv.URL, "http"), live: true}).connect(ctx)
