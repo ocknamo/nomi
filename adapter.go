@@ -24,7 +24,8 @@ const (
 	maxSearchLen = 256 // 検索語の長さの上限(バイト)
 	maxListLen   = 500 // ids、authorsの要素数の上限
 	maxFilters   = 5
-	maxRounds    = 5 // 除外で件数が足りないときに追加取得する回数の上限
+	maxRounds    = 5   // 除外で件数が足りないときに追加取得する回数の上限
+	maxHits      = 400 // 1回の問い合わせで取る件数の上限
 	maxConns     = 1000
 	maxPerClient = 10 // 1人の訪問者が同時に張れる接続
 	maxSearches  = 4  // 同時に動かす検索。Umbrel Homeのコア数に合わせている
@@ -406,11 +407,15 @@ func (a *Adapter) search(ctx context.Context, f *filter, now time.Time) (out []*
 	ids := map[string]bool{}
 	texts := map[[32]byte]int{} // 本文のハッシュと、outの中の位置
 	perAuthor := map[string]int{}
-	size := f.limit * 2
 	info, q := a.site(), f.Query
+	size := f.limit * 2
+	if info.hideBridged {
+		size *= 2 // 語によっては大半が転送された投稿なので、多めに取って問い合わせの回数を抑える
+	}
+	from := 0
 	q.NotAuthors = info.hiddenAuthors
 	for rounds < maxRounds && len(out) < f.limit {
-		hits, err := a.idx.Search(ctx, q, rounds*size, size)
+		hits, err := a.idx.Search(ctx, q, from, size)
 		rounds++
 		if err != nil {
 			return nil, rounds, err
@@ -431,7 +436,7 @@ func (a *Adapter) search(ctx context.Context, f *filter, now time.Time) (out []*
 				continue
 			}
 			// 2-gramのANDは「東京 京都」を「東京都」に一致させるため、本文で確かめる。
-			if !ContainsAll(Normalize(e.Content), f.Terms) || e.Expired(now) || info.hides(e.ID, e.PubKey) {
+			if !ContainsAll(Normalize(e.Content), f.Terms) || e.Expired(now) || info.hides(e.ID, e.PubKey) || (info.hideBridged && e.Bridged()) {
 				continue
 			}
 			text := textKey(e.Content)
@@ -464,6 +469,8 @@ func (a *Adapter) search(ctx context.Context, f *filter, now time.Time) (out []*
 		if len(hits) < size {
 			break
 		}
+		// 足りないときほど、範囲を広げて取り直す。
+		from, size = from+size, min(size*2, maxHits)
 	}
 	return out, rounds, nil
 }

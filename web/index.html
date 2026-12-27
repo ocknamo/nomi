@@ -5,7 +5,8 @@
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>nomi - Nostrの全文検索</title>
 <meta name="description" content="Nostrの投稿を全文検索できます。日本語は1文字から探せます。">
-{{ogp}}<link rel="icon" href="icon.svg" type="image/svg+xml">
+{{ogp}}<meta name="images" content="{{images}}">
+<link rel="icon" href="icon.svg" type="image/svg+xml">
 <link rel="stylesheet" href="style.css">
 </head>
 <body>
@@ -34,6 +35,7 @@
             <option value="new">新しい順</option>
           </select>
         </label>
+        <label id="showpics" hidden><input id="pics" type="checkbox"> 画像を表示</label>
         <span id="dates" hidden>
           <input id="from" name="from" type="date" aria-label="この日から">
           <span>〜</span>

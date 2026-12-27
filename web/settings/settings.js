@@ -56,6 +56,7 @@ function show(s) {
   showTarget(s.target);
   $("contact").value = s.contact;
   $("hidden").value = (s.hidden || []).join("\n");
+  $("bridged").checked = !!s.hide_bridged;
   $("save").disabled = false;
 }
 
@@ -109,6 +110,7 @@ $("form").onsubmit = async (ev) => {
       target: Number($("target").value),
       contact: $("contact").value,
       hidden: $("hidden").value.split("\n"),
+      hide_bridged: $("bridged").checked,
     }) }));
     say(relays.length ? "保存しました。選んだ" + relays.length + "個のリレーから集めます。" : "保存しました。リレーを1つも選んでいないので、新着も含めて集めるのを止めました。");
   } catch (err) {

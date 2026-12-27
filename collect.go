@@ -32,6 +32,8 @@ type settings struct {
 
 	Contact string   `json:"contact"` // 公開するときに見せる連絡先
 	Hidden  []string `json:"hidden"`  // 検索結果に出さない投稿と投稿者
+
+	HideBridged bool `json:"hide_bridged"` // ほかのSNSから転送された投稿を、検索結果に出さない
 }
 
 // loadSettings は画面で保存した設定を返す。まだ保存していなければfallbackを使う。
@@ -70,7 +72,7 @@ func (s settings) check() (settings, error) {
 		return s, err
 	}
 	hidden, err := checkHidden(s.Hidden)
-	return settings{urls, s.Target, contact, hidden}, err
+	return settings{urls, s.Target, contact, hidden, s.HideBridged}, err
 }
 
 // checkRelays はURLの書き方を揃え、重複を除く。

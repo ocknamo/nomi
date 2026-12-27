@@ -28,6 +28,7 @@ services:
       NOMI_LISTEN: 0.0.0.0:7777
       NOMI_RELAYS: ${NOMI_RELAYS:-wss://yabu.me,wss://x.kojira.io}
       NOMI_BACKFILL: ${NOMI_BACKFILL:-0}
+      NOMI_IMAGE_OPTIMIZER: ${NOMI_IMAGE_OPTIMIZER-https://nostr-image-optimizer.ocknamo.com/image/}
       # mem_limitに達する前に、Goがメモリを回収するようにする。
       GOMEMLIMIT: 850MiB
     # 受け取り済みの投稿を保存し終えてから止まるようにする。

@@ -1226,3 +1226,65 @@ func TestFatalKeepsTheCause(t *testing.T) {
 	}()
 	quietLogger{}.Fatalf("%s", fmt.Errorf("MANIFEST: %w", syscall.ENOSPC))
 }
+
+// 画像は、決めた中継サーバーからだけ読み込む。
+func TestImageServer(t *testing.T) {
+	for s, ok := range map[string]bool{
+		"": true, "https://img.example.com/image/": true, "https://img.example.com:8443/": true,
+		"http://img.example.com/image/": false, "https://img.example.com/image": false, "https://a.example/ https://b.example/": false,
+		"https://a.example/;script-src *": false, `https://a.example/"><script>/`: false, "https://*.example/": false,
+	} {
+		if got, err := imageServer(s); (err == nil) != ok || (ok && got != s) || (!ok && got != "") {
+			t.Errorf("%q: %q (%v)", s, got, err)
+		}
+	}
+	const base = "https://img.example.com/image/"
+	for _, set := range []string{"", base} {
+		t.Setenv("NOMI_IMAGE_OPTIMIZER", set)
+		h := NewWeb(NewAdapter(&fakeSearch{}, fakeDel{}, nil), func(context.Context) (webStats, error) { return webStats{}, nil }, nil)
+		for _, path := range []string{"/", "/about/"} {
+			w := httptest.NewRecorder()
+			h.ServeHTTP(w, httptest.NewRequest("GET", path, nil))
+			allowed := strings.Contains(w.Header().Get("Content-Security-Policy"), "img-src 'self' "+base+";")
+			if want := set != "" && path == "/"; allowed != want {
+				t.Errorf("%q %s: images allowed = %v", set, path, allowed)
+			}
+			if path == "/" && !strings.Contains(w.Body.String(), `<meta name="images" content="`+set+`">`) {
+				t.Errorf("%q: the page does not know the server", set)
+			}
+		}
+	}
+}
+
+// 転送された投稿は、設定したときだけ除く。大半が転送でも、残りで件数を埋める。
+func TestHideBridged(t *testing.T) {
+	bridged := func(i int) *Event {
+		return signed(t, keyB, 1, fmt.Sprint("猫の転送", i), nostr.Tag{"proxy", fmt.Sprint("https://example.com/", i), "activitypub"})
+	}
+	var hits []*Event
+	for i := range 40 {
+		hits = append(hits, bridged(i))
+	}
+	hits = append(hits, signed(t, keyA, 1, "猫1"), signed(t, keyA, 1, "猫2"))
+	for _, hide := range []bool{false, true} {
+		a := NewAdapter(&fakeSearch{hits: hits}, fakeDel{}, func() *site { return newSite(settings{HideBridged: hide}) })
+		f := &filter{Query: Query{Terms: []string{"猫"}}, limit: 10}
+		got, _, err := a.search(context.Background(), f, time.Now())
+		if err != nil {
+			t.Fatal(err)
+		}
+		n := 0
+		for _, e := range got {
+			if e.Bridged() {
+				n++
+			}
+		}
+		if hide && (n != 0 || len(got) != 2) || !hide && n == 0 {
+			t.Errorf("hide=%v: %d of %d are bridged", hide, n, len(got))
+		}
+	}
+	s, err := settings{Relays: []string{"wss://a"}, HideBridged: true}.check()
+	if err != nil || !s.HideBridged {
+		t.Errorf("the setting was dropped: %+v (%v)", s, err)
+	}
+}

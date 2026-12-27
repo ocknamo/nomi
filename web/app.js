@@ -136,14 +136,45 @@ function el(tag, props = {}, ...children) {
   return n;
 }
 
+// 投稿の画像を小さくして中継するサーバー。空なら画像を出さない。
+const IMAGES = document.querySelector("meta[name=images]").content;
+const MAX_PICS = 4; // 残りはリンクのまま
+
 const outside = (href, text) => el("a", { href, target: "_blank", rel: "noopener noreferrer nofollow", textContent: text });
+
+// 投稿から、画像として出すURLを選ぶ。拡張子がなくても、投稿者が種類を書いていれば(NIP-92)使う。
+// GIFは中継サーバーが小さくできないため、リンクのままにする。
+function pictures(e) {
+  if (!IMAGES || !$("pics").checked) return [];
+  const info = new Map();
+  for (const t of e.tags) {
+    if (t[0] !== "imeta") continue;
+    const about = Object.fromEntries(t.slice(1).map((s) => [s.split(" ", 1)[0], s.slice(s.indexOf(" ") + 1)]));
+    info.set(about.url, about);
+  }
+  const isPicture = (url) => URL.canParse(url) && (/\.(jpe?g|png|webp|avif)$/i.test(new URL(url).pathname) || /^image\/(jpeg|png|webp|avif)$/.test(info.get(url)?.m));
+  const urls = new Set((e.content.match(TOKEN) || []).filter((s) => /^https:/i.test(s) && isPicture(s)));
+  return [...urls].slice(0, MAX_PICS).map((url) => ({ url, alt: info.get(url)?.alt || "投稿の画像" }));
+}
+
+function gallery(pics) {
+  return el("div", { className: "pics" }, ...pics.map(({ url, alt }) => {
+    const link = outside(url, "");
+    const img = el("img", { alt, loading: "lazy", decoding: "async", src: IMAGES + "width=600,quality=60,format=webp/" + url.replace(/#.*/, "") });
+    img.onerror = () => link.replaceChildren(shorten(url)); // 出せなければリンクに戻す
+    link.append(img);
+    return link;
+  }));
+}
+
+const shorten = (url) => (url.length > 60 ? url.slice(0, 57) + "…" : url);
 
 function body(content, terms) {
   const out = [];
   content.split(TOKEN).forEach((part, i) => {
     if (i % 2) {
       const ref = /^nostr:/i.test(part);
-      out.push(outside(ref ? "https://njump.me/" + part.slice(6) : part, ref ? short(part.slice(6)) : part.length > 60 ? part.slice(0, 57) + "…" : part));
+      out.push(outside(ref ? "https://njump.me/" + part.slice(6) : part, ref ? short(part.slice(6)) : shorten(part)));
       return;
     }
     let at = 0;
@@ -162,7 +193,10 @@ const day = new Intl.DateTimeFormat("ja-JP", { dateStyle: "medium" });
 function card(e, terms) {
   const name = npub(e.pubkey);
   const time = new Date(e.created_at * 1000);
-  const text = el("div", { className: "text" }, ...body(e.content.trim().replace(/\n\s*\n\s*\n/g, "\n\n"), terms));
+  const pics = pictures(e);
+  const shown = new Set(pics.map((p) => p.url));
+  const content = e.content.split(TOKEN).filter((part) => !shown.has(part)).join("");
+  const text = el("div", { className: "text" }, ...body(content.trim().replace(/\n\s*\n\s*\n/g, "\n\n"), terms));
   const more = el("button", { className: "link", type: "button", textContent: "全文を表示", hidden: true });
   const item = el("li", {},
     el("div", { className: "meta" },
@@ -172,14 +206,19 @@ function card(e, terms) {
     text, more);
   more.onclick = () => { text.classList.remove("cut"); text.scrollTop = 0; more.hidden = true; };
 
-  // 投稿者が注意書き(NIP-36)を付けた投稿は、読むと決めるまで隠す。
+  // 投稿者が注意書き(NIP-36)を付けた投稿は、読むと決めるまで隠す。画像も取りに行かない。
   const warn = e.tags.find((t) => t[0] === "content-warning");
+  const showPics = () => { if (pics.length) item.append(gallery(pics)); };
   if (warn) {
     text.hidden = true;
     const show = el("button", { className: "link", type: "button", textContent: "注意書きのある投稿" + (warn[1] ? "(" + warn[1].slice(0, 80) + ")" : "") + "を表示" });
-    show.onclick = () => { text.hidden = false; show.remove(); clip(item); };
+    show.onclick = () => { text.hidden = false; show.remove(); clip(item); showPics(); };
     text.before(show);
-  }
+  } else if (pics.length && e.tags.some((t) => t[0] === "t" && /^nsfw$/i.test(t[1]))) {
+    const show = el("button", { className: "link", type: "button", textContent: "画像を表示(#nsfw が付いています)" });
+    show.onclick = () => { show.remove(); showPics(); };
+    item.append(show);
+  } else showPics();
   return item;
 }
 
@@ -231,6 +270,14 @@ function go(state) {
   run();
 }
 
+let results = null; // 表示中の投稿と、強調する語
+
+function draw() {
+  const list = $("results");
+  list.replaceChildren(...(results ? results.events.map((e) => card(e, results.terms)) : []));
+  for (const item of list.children) clip(item);
+}
+
 let latest = 0;
 
 async function run() {
@@ -254,7 +301,8 @@ async function run() {
   $("more").hidden = true;
   const list = $("results");
   if (!st.q) {
-    list.replaceChildren();
+    results = null;
+    draw();
     list.classList.remove("busy");
     say("");
     loadStats();
@@ -277,17 +325,17 @@ async function run() {
     events = await request(filter);
   } catch (err) {
     if (mine !== latest) return;
-    list.replaceChildren();
+    results = null;
+    draw();
     list.classList.remove("busy");
     say(explain(err), true);
     return;
   }
   if (mine !== latest) return; // 待つ間に次の検索が始まった
   if (st.s === "new") events.sort((a, b) => b.created_at - a.created_at);
-  const terms = termsOf(st.q);
-  list.replaceChildren(...events.map((e) => card(e, terms)));
+  results = { events, terms: termsOf(st.q) };
   list.classList.remove("busy");
-  for (const item of list.children) clip(item);
+  draw();
   if (!events.length) say("見つかりませんでした。" + (st.t || st.by ? "期間や投稿者の条件を外すか、" : "") + "語を短くすると見つかることがあります。");
   else if (events.length < limit) say(events.length + "件");
   else say("関連度の高い" + limit + "件" + (st.s === "new" ? "を、新しい順に並べています" : "を表示しています") + (limit === LIMIT ? "。続きは期間で絞り込めます。" : ""));
@@ -373,6 +421,14 @@ $("copy").onclick = async () => {
   } catch { /* 下で伝える */ }
   $("copy").textContent = ok ? "コピーしました" : "長押しでコピー";
   setTimeout(() => { $("copy").textContent = "コピー"; }, 2500);
+};
+
+// 画像を出すかどうかは、このブラウザに覚えておく。
+$("showpics").hidden = !IMAGES;
+try { $("pics").checked = localStorage.getItem("pics") !== "off"; } catch { $("pics").checked = true; }
+$("pics").onchange = () => {
+  try { localStorage.setItem("pics", $("pics").checked ? "on" : "off"); } catch { /* 覚えられなくても、この場では切り替える */ }
+  draw();
 };
 
 $("form").onsubmit = (ev) => {

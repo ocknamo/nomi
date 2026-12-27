@@ -33,6 +33,9 @@
     <h3><label for="hidden">検索結果に出さない投稿と投稿者</label></h3>
     <textarea id="hidden" class="field" placeholder="npub1…&#10;https://njump.me/nevent1…" autocomplete="off" autocapitalize="off" spellcheck="false"></textarea>
     <p class="note">1行に1つ、投稿者(npub)か投稿(note、nevent)を書きます。検索結果の「開く」のリンクも貼れます。手元のデータからは消えません。</p>
+    <h3>ほかのSNSからの転送</h3>
+    <label class="check"><input id="bridged" type="checkbox"> 転送された投稿を検索結果に出さない</label>
+    <p class="note">MastodonやBlueskyなどの投稿や、ニュースの配信を自動で転送したものが対象です。転送元の印(NIP-48)がないものは見分けられません。集めるのは続けるため、外せばまた検索に出ます。</p>
     <button id="save" disabled>保存する</button>
     <p id="status" role="status"></p>
   </form>
