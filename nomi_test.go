@@ -1266,9 +1266,17 @@ func TestHideBridged(t *testing.T) {
 		hits = append(hits, bridged(i))
 	}
 	hits = append(hits, signed(t, keyA, 1, "猫1"), signed(t, keyA, 1, "猫2"))
-	for _, hide := range []bool{false, true} {
-		a := NewAdapter(&fakeSearch{hits: hits}, fakeDel{}, func() *site { return newSite(settings{HideBridged: hide}) })
-		f := &filter{Query: Query{Terms: []string{"猫"}}, limit: 10}
+	for _, c := range []struct {
+		search   string
+		operator bool
+		hide     bool
+	}{{"猫", false, false}, {"猫", true, true}, {"猫 bridged:false", false, true}, {"猫 bridged:true", false, false}} {
+		hide := c.hide
+		a := NewAdapter(&fakeSearch{hits: hits}, fakeDel{}, func() *site { return newSite(settings{HideBridged: c.operator}) })
+		f, err := parseFilter(fmt.Appendf(nil, `{"search":%q,"limit":10}`, c.search))
+		if err != nil || !slices.Equal(f.Terms, []string{"猫"}) {
+			t.Fatalf("%s: terms = %q (%v)", c.search, f.Terms, err)
+		}
 		got, _, err := a.search(context.Background(), f, time.Now())
 		if err != nil {
 			t.Fatal(err)
@@ -1280,11 +1288,47 @@ func TestHideBridged(t *testing.T) {
 			}
 		}
 		if hide && (n != 0 || len(got) != 2) || !hide && n == 0 {
-			t.Errorf("hide=%v: %d of %d are bridged", hide, n, len(got))
+			t.Errorf("%+v: %d of %d are bridged", c, n, len(got))
 		}
 	}
 	s, err := settings{Relays: []string{"wss://a"}, HideBridged: true}.check()
 	if err != nil || !s.HideBridged {
 		t.Errorf("the setting was dropped: %+v (%v)", s, err)
 	}
+}
+
+// 範囲を広げて探す途中で時間が切れても、見つかった分は返す。
+func TestPartialResults(t *testing.T) {
+	first := []Hit{}
+	for i := range 20 {
+		e := signed(t, keyA, 1, fmt.Sprint("猫", i), nostr.Tag{"proxy", "https://example.com/", "rss"})
+		if i == 0 {
+			e = signed(t, keyA, 1, "猫だけ")
+		}
+		first = append(first, Hit{ID: e.ID, RawEvent: string(e.Raw)})
+	}
+	slow := searchFunc(func(ctx context.Context, from, size int) ([]Hit, error) {
+		if from == 0 {
+			return first[:size], nil
+		}
+		<-ctx.Done()
+		return nil, fmt.Errorf("quickwit: %w", ctx.Err())
+	})
+	ctx, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
+	defer cancel()
+	f := &filter{Query: Query{Terms: []string{"猫"}}, limit: 10, hideBridged: true}
+	if got, _, err := NewAdapter(slow, fakeDel{}, nil).search(ctx, f, time.Now()); err != nil || len(got) != 1 {
+		t.Errorf("got %d notes (%v), want 1", len(got), err)
+	}
+	// 何も見つからないうちに時間が切れたら、失敗として伝える。
+	none := searchFunc(func(ctx context.Context, _, _ int) ([]Hit, error) { <-ctx.Done(); return nil, ctx.Err() })
+	if _, _, err := NewAdapter(none, fakeDel{}, nil).search(ctx, f, time.Now()); err == nil {
+		t.Error("a timeout looked like an empty result")
+	}
+}
+
+type searchFunc func(ctx context.Context, from, size int) ([]Hit, error)
+
+func (f searchFunc) Search(ctx context.Context, _ Query, from, size int) ([]Hit, error) {
+	return f(ctx, from, size)
 }

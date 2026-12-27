@@ -35,7 +35,8 @@
             <option value="new">新しい順</option>
           </select>
         </label>
-        <label id="showpics" hidden><input id="pics" type="checkbox"> 画像を表示</label>
+        <label id="showpics" class="switch" hidden><input id="pics" type="checkbox"> 画像を表示</label>
+        <label id="showbridged" class="switch" title="MastodonやBlueskyなどから自動で転送された投稿を除きます"><input id="nobridged" type="checkbox"> 転送を除く</label>
         <span id="dates" hidden>
           <input id="from" name="from" type="date" aria-label="この日から">
           <span>〜</span>

@@ -26,8 +26,8 @@ button, select { font: inherit; color: inherit; cursor: pointer; }
 #go { flex: none; border: 0; padding: 0 22px; background: var(--key); color: var(--keyink); font-weight: 700; }
 .opts { display: flex; flex-wrap: wrap; gap: 8px 16px; align-items: center; margin-top: 12px; font-size: 14px; }
 select { height: 44px; margin-left: 4px; padding: 0 8px; border: 1.5px solid var(--key); border-radius: 0; background: var(--box); font-size: 16px; }
-#showpics { display: flex; align-items: center; gap: 8px; min-height: 44px; cursor: pointer; }
-#showpics input { width: 22px; height: 22px; margin: 0; accent-color: var(--key); }
+.switch { display: flex; align-items: center; gap: 8px; min-height: 44px; cursor: pointer; }
+.switch input { width: 22px; height: 22px; margin: 0; accent-color: var(--key); }
 #dates { display: flex; align-items: center; gap: 6px; }
 #dates input { height: 44px; padding: 0 8px; border: 1.5px solid var(--key); border-radius: 0; background: var(--box); color: inherit; font: inherit; font-size: 16px; }
 #dates input:focus-visible { outline: 3px solid var(--key); outline-offset: 2px; }

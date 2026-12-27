@@ -37,7 +37,9 @@ type webStats struct {
 	Contact    string       `json:"contact,omitempty"`
 	Version    string       `json:"version"`
 	Warnings   []string     `json:"warnings,omitempty"`
-	Public     bool         `json:"public,omitempty"` // 外から見ている。運営に関わる情報は出さない
+	// 転送された投稿を運営者が外している。画面では、外すかどうかを選べないようにする。
+	HidesBridged bool `json:"hides_bridged,omitempty"`
+	Public       bool `json:"public,omitempty"` // 外から見ている。運営に関わる情報は出さない
 }
 
 // NewWeb は検索画面と設定画面を返す。WebSocketとNIP-11の要求はrelayに渡す。
@@ -299,7 +301,7 @@ func statsOf(data string, idx *Index, c *Collector) func(context.Context) (webSt
 		return webStats{
 			Notes: st.Docs, Rebuilding: rebuilt.Load(), FreeBytes: free, Now: time.Now().Unix(),
 			Target: set.Target, Relays: relays, Contact: set.Contact, Version: version,
-			Warnings: currentWarnings(),
+			Warnings: currentWarnings(), HidesBridged: set.HideBridged,
 		}, err
 	}
 }

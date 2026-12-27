@@ -23,7 +23,7 @@ releaseNotes: >-
   検索結果に、投稿の画像が出るようになりました。画像は、作者が運営する中継サーバー(nostr-image-optimizer)で小さくしてから表示します。見たくないときは、画面の「画像を表示」を外してください。
 
 
-  ほかのSNSから転送された投稿を、検索結果に出さない設定を足しました。
+  検索画面では、ほかのSNSから転送された投稿を最初から除くようにしました。「転送を除く」を外すと、これまでどおり出ます。Nostrクライアントからの検索は変わりません。設定画面で、誰の検索でも除くようにもできます。
 
 
   [English]
@@ -32,7 +32,7 @@ releaseNotes: >-
   Search results now show images. They are shrunk by a relay server run by the author (nostr-image-optimizer). Untick 画像を表示 to turn them off.
 
 
-  Added a setting to leave out posts bridged from other networks.
+  The search page now leaves out posts bridged from other networks. Untick 転送を除く to see them. Searches from Nostr clients are unchanged unless you turn this on for everyone in the settings.
 developer: ocknamo
 website: https://github.com/ocknamo/nomi
 dependencies: []

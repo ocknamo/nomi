@@ -312,7 +312,8 @@ async function run() {
   say("検索しています…");
   // 新しい順は、候補が多いほど意味があるので最初から上限まで取る。
   const limit = st.n || st.s === "new" ? LIMIT : FIRST;
-  const filter = { kinds: [1], search: st.q, limit };
+  const nobridged = $("nobridged").checked;
+  const filter = { kinds: [1], search: st.q + (nobridged ? " bridged:false" : ""), limit };
   if (st.by) filter.authors = [st.by];
   if (st.t === "dates") {
     // 逆に選ばれていたら入れ替える。
@@ -336,7 +337,7 @@ async function run() {
   results = { events, terms: termsOf(st.q) };
   list.classList.remove("busy");
   draw();
-  if (!events.length) say("見つかりませんでした。" + (st.t || st.by ? "期間や投稿者の条件を外すか、" : "") + "語を短くすると見つかることがあります。");
+  if (!events.length) say("見つかりませんでした。" + (st.t || st.by || nobridged ? "期間や投稿者、転送の条件を外すか、" : "") + "語を短くすると見つかることがあります。");
   else if (events.length < limit) say(events.length + "件");
   else say("関連度の高い" + limit + "件" + (st.s === "new" ? "を、新しい順に並べています" : "を表示しています") + (limit === LIMIT ? "。続きは期間で絞り込めます。" : ""));
   $("more").hidden = events.length < limit || limit === LIMIT;
@@ -377,6 +378,7 @@ async function loadStats() {
     if (!r.ok) throw new Error(r.status);
     const s = await r.json();
     showContact(s.contact);
+    $("showbridged").hidden = !!s.hides_bridged;
     $("warnings").hidden = !s.warnings;
     $("warnings").replaceChildren(...(s.warnings || []).map((text) => el("li", { textContent: text })));
     $("version").textContent = s.version === "dev" ? "開発版" : "バージョン " + s.version;
@@ -423,13 +425,19 @@ $("copy").onclick = async () => {
   setTimeout(() => { $("copy").textContent = "コピー"; }, 2500);
 };
 
-// 画像を出すかどうかは、このブラウザに覚えておく。
+// 画面の好みは、このブラウザに覚えておく。
+function remember(id, initial, changed) {
+  const box = $(id);
+  box.checked = initial;
+  try { box.checked = (localStorage.getItem(id) || (initial ? "on" : "off")) === "on"; } catch { /* 覚えられない設定のブラウザ */ }
+  box.onchange = () => {
+    try { localStorage.setItem(id, box.checked ? "on" : "off"); } catch { /* この場では切り替える */ }
+    changed();
+  };
+}
 $("showpics").hidden = !IMAGES;
-try { $("pics").checked = localStorage.getItem("pics") !== "off"; } catch { $("pics").checked = true; }
-$("pics").onchange = () => {
-  try { localStorage.setItem("pics", $("pics").checked ? "on" : "off"); } catch { /* 覚えられなくても、この場では切り替える */ }
-  draw();
-};
+remember("pics", true, draw);
+remember("nobridged", true, () => { if (read().q) run(); });
 
 $("form").onsubmit = (ev) => {
   ev.preventDefault();
