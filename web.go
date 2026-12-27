@@ -83,7 +83,6 @@ func NewWeb(relay http.Handler, stats func(context.Context) (webStats, error), c
 		}
 		st, err := cached(r.Context())
 		if err != nil {
-			log.Printf("stats: %v", err)
 			http.Error(w, "unavailable", http.StatusServiceUnavailable)
 			return
 		}
@@ -209,24 +208,58 @@ func configAllowsHost(host string, extra []string) bool {
 	return false
 }
 
+// 状態を取れなくなっても、この間は前の値を返す。
+const statsKept = time.Minute
+
 // cacheStats は、画面が何度開かれてもQuickwitへの問い合わせをttlに1回までにする。
+// 同時に来た要求は1回の問い合わせの結果を分け合い、失敗もttlの間は覚えておく。
 func cacheStats(stats func(context.Context) (webStats, error), ttl time.Duration) func(context.Context) (webStats, error) {
-	var mu sync.Mutex
-	var last webStats
-	var at time.Time
+	var (
+		mu      sync.Mutex
+		last    webStats
+		err     error
+		good    time.Time     // lastを取れた時刻
+		tried   time.Time     // 最後に問い合わせ終えた時刻
+		running chan struct{} // 問い合わせが終わると閉じる
+	)
+	ask := func(done chan struct{}) {
+		// 待っている人がいなくなっても、次の人のために最後まで行う。
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		st, serr := stats(ctx)
+		if serr != nil {
+			log.Printf("stats: %v", serr)
+		}
+		mu.Lock()
+		defer mu.Unlock()
+		if err, tried = serr, time.Now(); err == nil {
+			last, good = st, tried
+		}
+		running = nil
+		close(done)
+	}
 	return func(ctx context.Context) (webStats, error) {
 		mu.Lock()
 		defer mu.Unlock()
-		if time.Since(at) < ttl {
-			return last, nil
+		if running == nil && time.Since(tried) >= ttl {
+			running = make(chan struct{})
+			go ask(running)
 		}
-		ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
-		defer cancel()
-		st, err := stats(ctx)
-		if err == nil {
-			last, at = st, time.Now()
+		if done := running; done != nil {
+			mu.Unlock()
+			select {
+			case <-done:
+			case <-ctx.Done():
+			}
+			mu.Lock()
+			if ctx.Err() != nil {
+				return webStats{}, ctx.Err()
+			}
 		}
-		return st, err
+		if err != nil && time.Since(good) >= statsKept {
+			return webStats{}, err
+		}
+		return last, nil
 	}
 }
 

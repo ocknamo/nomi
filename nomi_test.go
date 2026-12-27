@@ -17,6 +17,7 @@ import (
 	"strings"
 	"sync"
 	"sync/atomic"
+	"syscall"
 	"testing"
 	"time"
 
@@ -214,14 +215,14 @@ func TestRestore(t *testing.T) {
 	var restored int64
 	start := func(evs ...*Event) {
 		t.Helper()
-		err := ingest(ctx, dir, idx, func(ctx context.Context, g *Ingestor, repair func(context.Context) (int64, error)) error {
+		err := ingest(ctx, dir, idx, false, func(ctx context.Context, g *Ingestor, repair func(context.Context) (int64, error)) error {
 			n, err := repair(ctx)
 			if err != nil {
 				return err
 			}
 			restored = n
 			for _, e := range evs {
-				g.in <- item{raw: e.Raw}
+				_ = g.add(context.Background(), e.Raw)
 			}
 			return nil
 		})
@@ -837,8 +838,8 @@ func TestSearchesAreCounted(t *testing.T) {
 			break
 		}
 	}
-	// 最初にまとめて使える分と、3秒間に増える分。最後の検索の取り直しだけは、はみ出す。
-	if n, most := cs.calls.Load(), int64(reqBurst+3*reqPerSec+maxRounds); n > most || n < reqBurst {
+	// 最初にまとめて使える分と、3秒間に増える分。最後に同時に動いた検索の取り直しだけは、はみ出す。
+	if n, most := cs.calls.Load(), int64(reqBurst+3*reqPerSec+slotsPerClient*maxRounds); n > most || n < reqBurst {
 		t.Errorf("%d searches in 3 seconds, want at most %d", n, most)
 	}
 }
@@ -913,4 +914,315 @@ func TestLinkPreview(t *testing.T) {
 			t.Errorf("%q: %s", host, got)
 		}
 	}
+}
+
+// heldSearch は、取り消されるか、release が閉じられるまで返らない。語が「速い」ならすぐ返す。
+type heldSearch struct {
+	started, cancelled atomic.Int64
+	release            chan struct{}
+}
+
+func (h *heldSearch) Search(ctx context.Context, q Query, _, _ int) ([]Hit, error) {
+	if q.Terms[0] == "速い" {
+		return nil, nil
+	}
+	h.started.Add(1)
+	select {
+	case <-ctx.Done():
+		h.cancelled.Add(1)
+		return nil, ctx.Err()
+	case <-h.release:
+		return nil, nil
+	}
+}
+
+func eventually(t *testing.T, what string, ok func() bool) {
+	t.Helper()
+	for range 300 {
+		if ok() {
+			return
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	t.Errorf("never happened: %s", what)
+}
+
+// 検索の間も受信を続け、CLOSE、同じIDのREQ、切断で検索をやめる。
+func TestSearchIsCancelled(t *testing.T) {
+	h := &heldSearch{release: make(chan struct{})}
+	a := NewAdapter(h, fakeDel{}, nil)
+	srv := httptest.NewServer(a)
+	defer srv.Close()
+	ctx, stop := context.WithTimeout(context.Background(), 10*time.Second)
+	defer stop()
+	ws, _, err := websocket.Dial(ctx, srv.URL, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ws.CloseNow()
+	send := func(msg string) {
+		t.Helper()
+		if err := ws.Write(ctx, websocket.MessageText, []byte(msg)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	expect := func(want string) {
+		t.Helper()
+		if _, b, err := ws.Read(ctx); err != nil || !strings.HasPrefix(string(b), want) {
+			t.Errorf("got %s (%v), want %s", b, err, want)
+		}
+	}
+	send(`["REQ","a",{"search":"遅い"}]`)
+	eventually(t, "the first search starts", func() bool { return h.started.Load() == 1 })
+	send(`["REQ","b",{"search":"速い"}]`) // 前の検索を待たない
+	expect(`["EOSE","b"]`)
+	send(`["CLOSE","a"]`)
+	eventually(t, "CLOSE cancels", func() bool { return h.cancelled.Load() == 1 })
+
+	send(`["REQ","a",{"search":"遅い"}]`)
+	eventually(t, "the second search starts", func() bool { return h.started.Load() == 2 })
+	send(`["REQ","a",{"search":"速い"}]`) // 置き換えた検索の返事だけが届く
+	expect(`["EOSE","a"]`)
+	send(`["REQ","a",{"search":"遅い"}]`)
+	eventually(t, "the third search starts", func() bool { return h.started.Load() == 3 })
+	send(`["REQ","a",{}]`) // 読めないREQでも、前の検索は残さない
+	expect(`["CLOSED","a","unsupported`)
+	eventually(t, "replacing cancels", func() bool { return h.cancelled.Load() == 3 })
+
+	send(`["REQ","c",{"search":"遅い"},{"search":"遅い"}]`)
+	eventually(t, "the last search starts", func() bool { return h.started.Load() == 4 })
+	ws.CloseNow()
+	eventually(t, "a disconnect cancels", func() bool { return h.cancelled.Load() == 4 && a.conns.Load() == 0 && len(a.slots) == 0 })
+	if n := h.started.Load(); n != 4 {
+		t.Errorf("%d searches started, want 4: a filter was searched after the disconnect", n)
+	}
+}
+
+// 1つの接続が溜められる検索には上限がある。
+func TestPendingSearches(t *testing.T) {
+	h := &heldSearch{release: make(chan struct{})}
+	srv := httptest.NewServer(NewAdapter(h, fakeDel{}, nil))
+	defer srv.Close()
+	ctx, stop := context.WithTimeout(context.Background(), 10*time.Second)
+	defer stop()
+	ws, _, err := websocket.Dial(ctx, srv.URL, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ws.CloseNow()
+	for i := range maxPending + 1 {
+		if err := ws.Write(ctx, websocket.MessageText, fmt.Appendf(nil, `["REQ","s%d",{"search":"遅い"}]`, i)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, b, err := ws.Read(ctx); err != nil || string(b) != fmt.Sprintf(`["CLOSED","s%d","rate-limited: too many searches at once"]`, maxPending) {
+		t.Errorf("got %s (%v)", b, err)
+	}
+	close(h.release)
+}
+
+// Quickwitが返事をしないとき、同時に来た要求を1つずつ待たせない。
+func TestStatsWhileStuck(t *testing.T) {
+	var calls atomic.Int64
+	var broken atomic.Bool
+	broken.Store(true)
+	get := cacheStats(func(context.Context) (webStats, error) {
+		calls.Add(1)
+		time.Sleep(200 * time.Millisecond)
+		if broken.Load() {
+			return webStats{}, errors.New("stuck")
+		}
+		return webStats{Notes: 7}, nil
+	}, 100*time.Millisecond)
+	ask := func(n int) (failed int64) {
+		var bad atomic.Int64
+		var wg sync.WaitGroup
+		for range n {
+			wg.Go(func() {
+				if _, err := get(context.Background()); err != nil {
+					bad.Add(1)
+				}
+			})
+		}
+		wg.Wait()
+		return bad.Load()
+	}
+	began := time.Now()
+	if failed := ask(20); failed != 20 || calls.Load() != 1 || time.Since(began) > time.Second {
+		t.Errorf("%d of 20 failed after %d calls and %v", failed, calls.Load(), time.Since(began))
+	}
+	if ask(1); calls.Load() != 1 {
+		t.Error("a failure was not remembered")
+	}
+	broken.Store(false)
+	time.Sleep(150 * time.Millisecond)
+	if failed := ask(5); failed != 0 {
+		t.Errorf("%d failed after it recovered", failed)
+	}
+	broken.Store(true) // 短い不調の間は、前の値を返す
+	time.Sleep(150 * time.Millisecond)
+	if st, err := get(context.Background()); err != nil || st.Notes != 7 {
+		t.Errorf("during a hiccup: %+v (%v)", st, err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	time.Sleep(150 * time.Millisecond)
+	if _, err := get(ctx); err == nil {
+		t.Error("a visitor who left was answered")
+	}
+}
+
+// 取り込みが止まっている間に、大きなイベントを溜め込まない。
+func TestQueueIsBounded(t *testing.T) {
+	g := NewIngestor(nil, nil, nil)
+	ctx, cancel := context.WithTimeout(context.Background(), 300*time.Millisecond)
+	defer cancel()
+	for range 100 {
+		if err := g.add(ctx, make([]byte, maxEventBytes+1)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if len(g.in) != 0 || g.Invalid.Load() != 100 {
+		t.Errorf("queued %d oversized events", len(g.in))
+	}
+	total := 0
+	for g.add(ctx, make([]byte, maxEventBytes)) == nil {
+		total += maxEventBytes
+	}
+	if total != queueBytes {
+		t.Errorf("queued %d bytes, want %d", total, queueBytes)
+	}
+}
+
+// ディスクの空きが足りない間は取り込みを止め、戻ったら続きから保存する。
+func TestDiskFull(t *testing.T) {
+	every := spaceWait
+	defer func() { spaceWait = every }()
+	spaceWait = 10 * time.Millisecond
+	defer unwarn("disk")
+	qs := httptest.NewServer(&fakeQuickwit{})
+	defer qs.Close()
+	idx, _ := NewIndex(qs.URL, Bigram)
+	dir := t.TempDir()
+	kv, err := OpenKV(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw, _ := NewRawWriter(dir)
+	defer raw.Close()
+	var free atomic.Uint64
+	free.Store(pauseBytes - 1)
+	run := func(kv *KV) (*Ingestor, chan struct{}, chan error) {
+		g, stop, done := NewIngestor(kv, raw, idx), make(chan struct{}), make(chan error, 1)
+		g.keep, g.stopping = true, stop
+		g.free = func() (uint64, error) { return free.Load(), nil }
+		go func() { done <- g.Run(context.Background()) }()
+		_ = g.add(context.Background(), signed(t, keyA, 1, "満杯の間に届いた").Raw)
+		_ = push(context.Background(), g.in, item{cp: &checkpoint{'h', "wss://a", 100}})
+		return g, stop, done
+	}
+	g, stop, done := run(kv)
+	eventually(t, "a warning is shown", func() bool { return len(currentWarnings()) == 1 })
+	free.Store(resumeBytes - 1) // 少し戻っただけでは、再開と停止を繰り返さないように待つ
+	time.Sleep(50 * time.Millisecond)
+	if _, ok, _ := kv.Checkpoint('h', "wss://a"); ok || g.Notes.Load() != 0 {
+		t.Error("something was stored while the disk was full")
+	}
+	free.Store(resumeBytes)
+	eventually(t, "ingestion resumes", func() bool { at, _, _ := kv.Checkpoint('h', "wss://a"); return at == 100 && g.Notes.Load() == 1 })
+	if w := currentWarnings(); len(w) != 0 {
+		t.Errorf("warnings = %q", w)
+	}
+	close(g.in)
+	if err := <-done; err != nil {
+		t.Error(err)
+	}
+
+	// 止まっている間でも、終了の合図で終われる。
+	free.Store(0)
+	_, stop, done = run(kv)
+	eventually(t, "a warning is shown again", func() bool { return len(currentWarnings()) == 1 })
+	close(stop)
+	if err := <-done; !errors.Is(err, context.Canceled) {
+		t.Errorf("stopped with %v", err)
+	}
+	kv.Close()
+
+	// 満杯のまま起動したときは読み取り専用で開き、空きが戻ったら起動し直す。
+	if kv, err = OpenKVReadOnly(dir); err != nil {
+		t.Fatal(err)
+	}
+	defer kv.Close()
+	if _, err := OpenKV(dir); err == nil || !strings.Contains(err.Error(), "別のnomi") {
+		t.Errorf("opened twice: %v", err)
+	}
+	if ok, err := kv.Seen(signed(t, keyA, 1, "x").ID); ok || err != nil {
+		t.Errorf("read only: %v (%v)", ok, err)
+	}
+	_, stop, done = run(kv)
+	defer close(stop)
+	time.Sleep(30 * time.Millisecond)
+	free.Store(resumeBytes)
+	if err := <-done; err == nil || errors.Is(err, context.Canceled) {
+		t.Errorf("read only: ended with %v", err)
+	}
+}
+
+// Quickwitが投入を断っても、serveは終わらない。元データには1回だけ書く。
+func TestIngestIsRetried(t *testing.T) {
+	defer unwarn("ingest")
+	var refuse atomic.Bool
+	refuse.Store(true)
+	qw := &fakeQuickwit{}
+	qs := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if refuse.Load() && strings.HasSuffix(r.URL.Path, "/ingest") {
+			http.Error(w, "no", http.StatusBadRequest)
+			return
+		}
+		qw.ServeHTTP(w, r)
+	}))
+	defer qs.Close()
+	idx, _ := NewIndex(qs.URL, Bigram)
+	for _, keep := range []bool{false, true} {
+		dir := t.TempDir()
+		kv, err := OpenKV(dir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer kv.Close()
+		raw, _ := NewRawWriter(dir)
+		defer raw.Close()
+		g, done := NewIngestor(kv, raw, idx), make(chan error, 1)
+		g.keep = keep
+		refuse.Store(true)
+		go func() { done <- g.Run(context.Background()) }()
+		_ = g.add(context.Background(), signed(t, keyA, 1, "断られる").Raw)
+		if !keep {
+			if err := <-done; err == nil {
+				t.Error("a command hid the failure")
+			}
+			continue
+		}
+		eventually(t, "a warning is shown", func() bool { return len(currentWarnings()) == 1 })
+		refuse.Store(false)
+		eventually(t, "it is stored", func() bool { return g.Notes.Load() == 1 && len(currentWarnings()) == 0 })
+		close(g.in)
+		<-done
+		files, _ := RawFiles(dir)
+		lines := 0
+		_ = ReadRaw(files, func([]byte) error { lines++; return nil })
+		if lines != 1 {
+			t.Errorf("%d lines in the raw files, want 1", lines)
+		}
+	}
+}
+
+// Pebbleが落ちるのに使う経路でも、満杯だったことがわかる。
+func TestFatalKeepsTheCause(t *testing.T) {
+	defer func() {
+		if err := openError(recover().(error)); !errors.Is(err, syscall.ENOSPC) || !strings.Contains(err.Error(), "空きがない") {
+			t.Errorf("got %v", err)
+		}
+	}()
+	quietLogger{}.Fatalf("%s", fmt.Errorf("MANIFEST: %w", syscall.ENOSPC))
 }

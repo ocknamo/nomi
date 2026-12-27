@@ -8,6 +8,7 @@ import (
 	"log"
 	"net/http"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"time"
 
@@ -29,7 +30,8 @@ const (
 	maxSearches  = 4  // 同時に動かす検索。Umbrel Homeのコア数に合わせている
 	// 1人の訪問者が同時に動かせる検索。1人で全部の枠を使えないようにする。
 	slotsPerClient = 2
-	reqPerSec      = 5 // Quickwitへの問い合わせの数で数える
+	maxPending     = 10 // 1つの接続で同時に受け付ける検索
+	reqPerSec      = 5  // Quickwitへの問い合わせの数で数える
 	reqBurst       = 20
 	msgPerSec      = 50 // 検索しないメッセージも含めた、接続ごとの上限
 	searchTimeout  = 10 * time.Second
@@ -52,7 +54,7 @@ type Adapter struct {
 	conns   atomic.Int64
 	clients clients
 	slots   chan struct{}
-	wait    time.Duration // 混んでいるときに、検索の順番を待つ時間
+	wait    time.Duration // 検索の順番を待つ時間。過ぎたら断る
 }
 
 func NewAdapter(idx Searcher, del Deletions, info func() *site) *Adapter {
@@ -70,7 +72,7 @@ func (a *Adapter) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			info := map[string]any{
 				"name": "nomi", "description": "Full-text search for kind 1 (NIP-50). Read only.",
 				"software": "https://github.com/ocknamo/nomi", "version": version, "supported_nips": []int{1, 9, 11, 40, 50},
-				"limitation": map[string]any{"max_limit": maxLimit, "default_limit": defaultLimit, "max_filters": maxFilters, "restricted_writes": true},
+				"limitation": map[string]any{"max_limit": maxLimit, "default_limit": defaultLimit, "max_filters": maxFilters, "max_subscriptions": maxPending, "restricted_writes": true},
 			}
 			a.site().describe(info)
 			_ = json.NewEncoder(w).Encode(info)
@@ -103,7 +105,6 @@ func (a *Adapter) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 
 func (a *Adapter) serve(ctx context.Context, ws *websocket.Conn, who *client) {
 	ctx, cancel := context.WithCancel(ctx)
-	defer cancel()
 	go func() { // 応答しない接続を切る
 		defer cancel()
 		for sleep(ctx, 30*time.Second) == nil {
@@ -124,16 +125,81 @@ func (a *Adapter) serve(ctx context.Context, ws *websocket.Conn, who *client) {
 		defer done()
 		return ws.Write(wctx, websocket.MessageText, b)
 	}
+	s := &session{a: a, who: who, send: send, hangUp: cancel, subs: map[string]*running{}}
+	defer s.wg.Wait()
+	defer cancel()
 	messages := rate.NewLimiter(msgPerSec, 2*msgPerSec)
 	for {
 		_, msg, err := ws.Read(ctx)
 		if err != nil || messages.Wait(ctx) != nil {
 			return
 		}
-		if err := a.handle(ctx, who, msg, send); err != nil {
+		if err := s.handle(ctx, msg); err != nil {
 			return
 		}
 	}
+}
+
+// session は1つの接続。検索は別に動かし、その間も受信を続ける。
+// CLOSEや切断にすぐ気づいて検索をやめ、pongも受け取れるようにするため。
+type session struct {
+	a      *Adapter
+	who    *client
+	send   func(...any) error
+	hangUp func() // 接続を終わらせる
+	wg     sync.WaitGroup
+
+	mu      sync.Mutex
+	subs    map[string]*running
+	pending int // 終わっていない検索。取り消した直後のものも含む
+}
+
+type running struct {
+	cancel context.CancelFunc
+	done   chan struct{}
+}
+
+// stop は検索を取り消す。取り消した検索の返事は、もう送らない。
+func (s *session) stop(sub string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if r := s.subs[sub]; r != nil {
+		r.cancel()
+	}
+}
+
+// start は検索を始める。同じIDの検索が動いていれば、置き換える。多すぎるならfalse。
+func (s *session) start(ctx context.Context, sub string, filters []*filter) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	old := s.subs[sub]
+	if old != nil {
+		old.cancel()
+	}
+	if s.pending >= maxPending {
+		return false
+	}
+	ctx, cancel := context.WithCancel(ctx)
+	r := &running{cancel, make(chan struct{})}
+	s.subs[sub] = r
+	s.pending++
+	s.wg.Go(func() {
+		if old != nil {
+			<-old.done // 前の検索の返事と混ざらないようにする
+		}
+		if err := s.a.req(ctx, s.who, sub, filters, s.send); err != nil {
+			s.hangUp()
+		}
+		cancel()
+		close(r.done)
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		s.pending--
+		if s.subs[sub] == r {
+			delete(s.subs, sub)
+		}
+	})
+	return true
 }
 
 // encode はHTMLエスケープをしない。イベントの本文を元のまま返すため。
@@ -145,7 +211,8 @@ func encode(v any) ([]byte, error) {
 	return []byte(strings.TrimSuffix(sb.String(), "\n")), err
 }
 
-func (a *Adapter) handle(ctx context.Context, who *client, msg []byte, send func(...any) error) error {
+func (s *session) handle(ctx context.Context, msg []byte) error {
+	send := s.send
 	var m []json.RawMessage
 	var typ string
 	if json.Unmarshal(msg, &m) != nil || len(m) < 2 || json.Unmarshal(m[0], &typ) != nil {
@@ -157,8 +224,19 @@ func (a *Adapter) handle(ctx context.Context, who *client, msg []byte, send func
 		if json.Unmarshal(m[1], &sub) != nil || sub == "" || len(sub) > 64 {
 			return send("NOTICE", "invalid: bad subscription id")
 		}
-		return a.req(ctx, who, sub, m[2:], send)
-	case "CLOSE": // 検索はEOSEで完結するため、閉じるものがない
+		filters, err := parseFilters(m[2:])
+		if err != nil {
+			s.stop(sub)
+			return send("CLOSED", sub, err.Error())
+		}
+		if !s.start(ctx, sub, filters) {
+			return send("CLOSED", sub, "rate-limited: too many searches at once")
+		}
+		return nil
+	case "CLOSE":
+		var sub string
+		_ = json.Unmarshal(m[1], &sub)
+		s.stop(sub)
 		return nil
 	case "EVENT":
 		var e struct {
@@ -170,71 +248,82 @@ func (a *Adapter) handle(ctx context.Context, who *client, msg []byte, send func
 	return send("NOTICE", "unsupported: "+typ)
 }
 
-func (a *Adapter) req(ctx context.Context, who *client, sub string, raw []json.RawMessage, send func(...any) error) error {
+func parseFilters(raw []json.RawMessage) (filters []*filter, err error) {
 	if len(raw) == 0 || len(raw) > maxFilters {
-		return send("CLOSED", sub, fmt.Sprintf("invalid: 1 to %d filters are required", maxFilters))
+		return nil, fmt.Errorf("invalid: 1 to %d filters are required", maxFilters)
 	}
-	var filters []*filter
 	for _, r := range raw {
 		f, err := parseFilter(r)
 		if err != nil {
-			return send("CLOSED", sub, err.Error())
+			return nil, err
 		}
 		filters = append(filters, f)
+	}
+	return filters, nil
+}
+
+// req は検索し、結果を送る。ctxは検索ごとのもので、取り消されたら何も送らずに終わる。
+// 送信には使わない。送信の途中で取り消すと、接続ごと切れるため。
+func (a *Adapter) req(ctx context.Context, who *client, sub string, filters []*filter, send func(...any) error) error {
+	reply := func(v ...any) error {
+		if ctx.Err() != nil {
+			return nil
+		}
+		return send(v...)
 	}
 	sent := map[string]bool{}
 	for _, f := range filters {
 		if f.empty {
 			continue
 		}
-		if err := who.limiter.Wait(ctx); err != nil {
-			return err
-		}
 		leave := a.enter(ctx, who)
 		if leave == nil {
-			return send("CLOSED", sub, "rate-limited: the server is busy, try again later")
+			return reply("CLOSED", sub, "rate-limited: the server is busy, try again later")
 		}
 		sctx, cancel := context.WithTimeout(ctx, searchTimeout)
 		evs, rounds, err := a.search(sctx, f, time.Now())
 		cancel()
-		leave()
 		// 取り直した分は、次の検索を待たせることで数える。
 		if rounds > 1 {
 			who.limiter.ReserveN(time.Now(), rounds-1)
 		}
+		leave()
 		if err != nil {
-			log.Printf("search: %v", err)
-			return send("CLOSED", sub, "error: search failed")
+			if ctx.Err() == nil {
+				log.Printf("search: %v", err)
+			}
+			return reply("CLOSED", sub, "error: search failed")
 		}
 		for _, e := range evs {
 			if sent[e.ID] {
 				continue
 			}
 			sent[e.ID] = true
-			if err := send("EVENT", sub, json.RawMessage(e.Raw)); err != nil {
+			if err := reply("EVENT", sub, json.RawMessage(e.Raw)); err != nil {
 				return err
 			}
 		}
 	}
-	return send("EOSE", sub)
+	return reply("EOSE", sub)
 }
 
 // enter は検索の順番を待ち、終わったあとに呼ぶ関数を返す。待ちきれなければnil。
+// 回数の制限は、本人の枠を取ってから数える。先に数えると、同時に待っている検索の
+// 取り直しの分が数えられないまま、まとめて通ってしまう。
 func (a *Adapter) enter(ctx context.Context, who *client) (leave func()) {
-	t := time.NewTimer(a.wait)
-	defer t.Stop()
+	ctx, cancel := context.WithTimeout(ctx, a.wait)
+	defer cancel()
 	select {
 	case who.slots <- struct{}{}:
-	case <-t.C:
-		return nil
 	case <-ctx.Done():
 		return nil
 	}
-	select {
-	case a.slots <- struct{}{}:
-		return func() { <-a.slots; <-who.slots }
-	case <-t.C:
-	case <-ctx.Done():
+	if who.limiter.Wait(ctx) == nil {
+		select {
+		case a.slots <- struct{}{}:
+			return func() { <-a.slots; <-who.slots }
+		case <-ctx.Done():
+		}
 	}
 	<-who.slots
 	return nil

@@ -11,6 +11,7 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
+	"strings"
 	"syscall"
 	"time"
 
@@ -29,22 +30,49 @@ const kvCacheBytes = 256 << 20
 //	q<id><pubkey>  索引に入った後で削除され、Quickwitから消すのを待つもの。値は受け取った時刻
 //	h<url>, l<url> リレーごとに取得済みの期間の新しい端と古い端
 //	r              作り直しの途中である印。値が1なら、このKVの復元も必要
-type KV struct{ db *pebble.DB }
+type KV struct {
+	db       *pebble.DB
+	readOnly bool
+}
 
-func OpenKV(dir string) (*KV, error) {
+func OpenKV(dir string) (*KV, error) { return openKV(dir, false) }
+
+// OpenKVReadOnly は、ディスクに空きがなくても開ける。検索に必要な、削除の記録だけは読めるようにする。
+func OpenKVReadOnly(dir string) (*KV, error) { return openKV(dir, true) }
+
+func openKV(dir string, readOnly bool) (kv *KV, err error) {
+	defer func() { // Pebbleは、開く途中で書き込めないと、エラーを返さずにFatalfを呼ぶ
+		if r := recover(); r != nil {
+			fatal, ok := r.(*fatalError)
+			if !ok {
+				panic(r)
+			}
+			kv, err = nil, openError(fatal)
+		}
+	}()
 	// 照合の大半は未読のIDなので、ブルームフィルタでディスクを読まずに済ませる。
 	// 既定のキャッシュ(8MB)ではフィルタ自体が載りきらず、照合のたびに読み直してしまう。
 	cache := pebble.NewCache(kvCacheBytes)
 	defer cache.Unref()
-	opts := &pebble.Options{Logger: quietLogger{}, Cache: cache, Levels: make([]pebble.LevelOptions, 7)}
+	opts := &pebble.Options{Logger: quietLogger{}, Cache: cache, ReadOnly: readOnly, Levels: make([]pebble.LevelOptions, 7)}
 	for i := range opts.Levels {
 		opts.Levels[i].FilterPolicy = bloom.FilterPolicy(10)
 	}
 	db, err := pebble.Open(filepath.Join(dir, "kv"), opts)
 	if err != nil {
-		return nil, fmt.Errorf("open kv (別のnomiが起動中でないか確認): %w", err)
+		return nil, openError(err)
 	}
-	return &KV{db}, nil
+	return &KV{db, readOnly}, nil
+}
+
+func openError(err error) error {
+	switch {
+	case errors.Is(err, syscall.ENOSPC):
+		return fmt.Errorf("open kv (ディスクに空きがない): %w", err)
+	case errors.Is(err, syscall.EAGAIN), strings.Contains(err.Error(), "lock held"):
+		return fmt.Errorf("open kv (別のnomiが起動中でないか確認): %w", err)
+	}
+	return fmt.Errorf("open kv: %w", err)
 }
 
 func (k *KV) Close() error { return k.db.Close() }
@@ -190,7 +218,24 @@ type quietLogger struct{}
 
 func (quietLogger) Infof(string, ...any)      {}
 func (quietLogger) Errorf(f string, a ...any) { fmt.Fprintf(os.Stderr, "pebble: "+f+"\n", a...) }
-func (quietLogger) Fatalf(f string, a ...any) { panic(fmt.Sprintf("pebble: "+f, a...)) }
+func (quietLogger) Fatalf(f string, a ...any) {
+	fatal := &fatalError{text: fmt.Sprintf("pebble: "+f, a...)}
+	for _, x := range a {
+		if err, ok := x.(error); ok {
+			fatal.cause = err
+		}
+	}
+	panic(fatal)
+}
+
+// fatalError は、Pebbleが続けられなくなったときの理由。
+type fatalError struct {
+	text  string
+	cause error
+}
+
+func (e *fatalError) Error() string { return e.text }
+func (e *fatalError) Unwrap() error { return e.cause }
 
 const rawSegmentBytes = 256 << 20
 
@@ -267,11 +312,22 @@ func (w *RawWriter) Append(evs []*Event) error {
 		buf.WriteByte('\n')
 	}
 	frame := w.enc.EncodeAll(buf.Bytes(), nil)
-	if _, err := w.f.Write(frame); err != nil {
+	_, err := w.f.Write(frame)
+	if err = errors.Join(err, w.f.Sync()); err != nil {
+		w.abandon()
 		return err
 	}
 	w.n += int64(len(frame))
-	return w.f.Sync()
+	return nil
+}
+
+// abandon は、書きかけの分を消してファイルを閉じる。次は新しいファイルに書く。
+func (w *RawWriter) abandon() {
+	_ = w.f.Truncate(w.n)
+	if w.n == 0 {
+		_ = os.Remove(w.f.Name())
+	}
+	_ = w.Close()
 }
 
 func (w *RawWriter) Close() error {

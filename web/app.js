@@ -3,7 +3,7 @@
 const $ = (id) => document.getElementById(id);
 const FIRST = 30; // 最初に取る件数。投稿の読み出しが応答時間の大半を占めるため、少なく始める
 const LIMIT = 100; // リレー側の上限
-const TIMEOUT = 12000;
+const TIMEOUT = 15000; // サーバー側の上限は、順番待ち3秒と検索10秒
 const TOKEN = /(https?:\/\/[!-~]+|nostr:[a-z0-9]+)/gi;
 
 /* ---- リレーとの通信 ---- */
@@ -36,16 +36,26 @@ function connect() {
   return s.ready;
 }
 
+let giveUp = () => {}; // 動いている検索をやめる
+
 async function request(filter) {
+  let dropped = false;
+  giveUp = () => { dropped = true; };
   const s = await connect();
+  if (dropped) throw new Error("dropped");
   const id = "g" + ++seq;
+  let timer;
+  // サーバーが答え終える前にやめるときは、検索も止めてもらう。
+  const close = () => { if (s.waiting.has(id) && s.ws.readyState === WebSocket.OPEN) s.ws.send(JSON.stringify(["CLOSE", id])); };
   try {
     return await new Promise((done, fail) => {
       s.waiting.set(id, { events: [], done, fail });
-      setTimeout(() => fail(new Error("timeout")), TIMEOUT);
+      giveUp = () => { close(); fail(new Error("dropped")); };
+      timer = setTimeout(() => { close(); fail(new Error("timeout")); }, TIMEOUT);
       s.ws.send(JSON.stringify(["REQ", id, filter]));
     });
   } finally {
+    clearTimeout(timer);
     s.waiting.delete(id);
   }
 }
@@ -225,6 +235,7 @@ let latest = 0;
 
 async function run() {
   const mine = ++latest;
+  giveUp();
   const st = read();
   $("q").value = st.q;
   $("t").value = st.t;

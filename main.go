@@ -87,7 +87,7 @@ func run(ctx context.Context, cmd string, args []string, data string, idx *Index
 		if len(set.Relays) == 0 {
 			return errors.New("NOMI_RELAYSを設定するか、画面でリレーを選んでください")
 		}
-		return ingest(ctx, data, idx, func(ctx context.Context, g *Ingestor, repair func(context.Context) (int64, error)) error {
+		return ingest(ctx, data, idx, false, func(ctx context.Context, g *Ingestor, repair func(context.Context) (int64, error)) error {
 			if _, err := repair(ctx); err != nil {
 				return err
 			}
@@ -105,11 +105,11 @@ func run(ctx context.Context, cmd string, args []string, data string, idx *Index
 			defer f.Close()
 			r = f
 		}
-		return ingest(ctx, data, idx, func(ctx context.Context, g *Ingestor, repair func(context.Context) (int64, error)) error {
+		return ingest(ctx, data, idx, false, func(ctx context.Context, g *Ingestor, repair func(context.Context) (int64, error)) error {
 			if _, err := repair(ctx); err != nil {
 				return err
 			}
-			return eachLine(r, func(line []byte) error { return push(ctx, g.in, item{raw: line}) })
+			return eachLine(r, func(line []byte) error { return g.add(ctx, line) })
 		})
 	case "reindex":
 		withKV := fs.Bool("kv", false, "Pebbleを失ったときに、既読IDと削除の記録も復元する")
@@ -184,7 +184,8 @@ func status(ctx context.Context, data string, idx *Index) error {
 
 // ingest は取り込み用の資源を開き、sourceがg.inへ流したイベントをすべて保存する。
 // sourceは、新しいイベントを流す前にrepairを呼び、失われた索引やKVを元データから戻す。
-func ingest(ctx context.Context, data string, idx *Index, source func(ctx context.Context, g *Ingestor, repair func(context.Context) (int64, error)) error) error {
+// servingなら、ディスクが満杯などで保存できない間も終わらない。検索は続けられるため。
+func ingest(ctx context.Context, data string, idx *Index, serving bool, source func(ctx context.Context, g *Ingestor, repair func(context.Context) (int64, error)) error) error {
 	created, err := idx.Ensure(ctx)
 	if err != nil {
 		return err
@@ -195,6 +196,10 @@ func ingest(ctx context.Context, data string, idx *Index, source func(ctx contex
 	}
 	defer raw.Close()
 	kv, err := OpenKV(data)
+	if serving && errors.Is(err, syscall.ENOSPC) {
+		log.Printf("%v: 空きが戻るまで、検索だけを行う", err)
+		kv, err = OpenKVReadOnly(data)
+	}
 	if err != nil {
 		return err
 	}
@@ -206,7 +211,8 @@ func ingest(ctx context.Context, data string, idx *Index, source func(ctx contex
 	}
 	// 停止の合図ではsourceだけを止め、流し終えた分は最後まで保存する。
 	g := NewIngestor(kv, raw, idx)
-	g.dir = data
+	g.keep, g.stopping = serving, ctx.Done()
+	g.free = func() (uint64, error) { return freeBytes(data) }
 	srcCtx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	go g.logProgress(srcCtx, 10*time.Second)
@@ -218,6 +224,11 @@ func ingest(ctx context.Context, data string, idx *Index, source func(ctx contex
 	runErr := g.Run(context.WithoutCancel(ctx))
 	cancel()
 	if runErr != nil {
+		// kvを閉じる前に、使っている側を終わらせる。標準入力を待っていて終わらないこともある。
+		select {
+		case <-srcErr:
+		case <-time.After(10 * time.Second):
+		}
 		return runErr
 	}
 	log.Printf("done: received=%d invalid=%d stored=%d notes=%d", g.Received.Load(), g.Invalid.Load(), g.Stored.Load(), g.Notes.Load())
@@ -229,7 +240,7 @@ func serve(ctx context.Context, data string, idx *Index) error {
 	if err != nil {
 		return fmt.Errorf("NOMI_BACKFILL: %w", err)
 	}
-	return ingest(ctx, data, idx, func(ctx context.Context, g *Ingestor, repair func(context.Context) (int64, error)) error {
+	return ingest(ctx, data, idx, true, func(ctx context.Context, g *Ingestor, repair func(context.Context) (int64, error)) error {
 		col, err := NewCollector(g, data, settings{Relays: relays(), Target: target})
 		if err != nil {
 			return err
@@ -260,7 +271,7 @@ func serve(ctx context.Context, data string, idx *Index) error {
 		}
 		var wg sync.WaitGroup
 		wg.Go(func() { keepProgress(ctx, data, g.kv, progressEvery) })
-		wg.Go(func() { purgeDaily(ctx, g.kv, idx) })
+		wg.Go(func() { purgeDaily(ctx, g) })
 		// 作り直した直後は、索引の件数にまだ表れていない分がある。
 		col.Start(ctx, max(st.Docs, restored))
 		<-ctx.Done()
