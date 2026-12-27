@@ -16,8 +16,8 @@ var (
 	extRe = regexp.MustCompile(`^[a-z_]+:\S+$`)
 )
 
-// Normalize は索引時と検索時で共通の正規化。
-// ここを変えたら索引を作り直すこと(nomi reindex)。
+// Normalize は索引時と検索時で共通の正規化。アクセント記号は、索引のバージョンに合わせてFoldで外す。
+// ここを変えたら、indexVersionを上げて索引を入れ替えること。
 func Normalize(s string) string {
 	s = urlRe.ReplaceAllString(s, " ")
 	s = nostrRe.ReplaceAllString(s, " ")

@@ -94,7 +94,10 @@ const short = (s) => s.slice(0, 10) + "…" + s.slice(-4);
 
 /* ---- 一致した語の強調 ---- */
 
-const fold = (s) => s.normalize("NFKC").toLowerCase();
+// アクセント記号も外す(fold.goと同じ規則)。日本語の濁点は外さない。
+const MARKS = /([\p{Script=Latin}\p{Script=Greek}])[\u0300-\u036f]+/gu;
+const PLAIN = { ø: "o", đ: "d", ł: "l", ı: "i", ß: "ss", æ: "ae", œ: "oe", ё: "е" };
+const fold = (s) => s.normalize("NFKC").toLowerCase().normalize("NFD").replace(MARKS, "$1").normalize("NFC").replace(/[øđłıßæœё]/g, (c) => PLAIN[c]);
 const alnum = (c) => /[a-z0-9]/.test(c || "");
 
 function termsOf(q) {
@@ -102,7 +105,7 @@ function termsOf(q) {
   return [...new Set(fold(kept.replace(TOKEN, " ")).split(/\s+/).map((w) => w.replace(/^"+|"+$/g, "")).filter(Boolean))];
 }
 
-// サーバーと同じ規則(NFKCと小文字で比べ、英数字の語は単語の先頭だけ)で一致箇所を探し、
+// サーバーと同じ規則(foldした文字で比べ、英数字の語は単語の先頭だけ)で一致箇所を探し、
 // 元の文字列での範囲を返す。半角カナの濁点などを1文字として扱うため、書記素ごとに対応を取る。
 function ranges(text, terms) {
   const parts = window.Intl?.Segmenter ? Array.from(new Intl.Segmenter("ja").segment(text), (s) => s.segment) : [...text];

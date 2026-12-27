@@ -62,6 +62,163 @@ func TestNormalize(t *testing.T) {
 	}
 }
 
+// アクセント記号だけを外し、日本語の濁点やほかの文字の記号には触れない。
+func TestFold(t *testing.T) {
+	for in, want := range map[string]string{
+		"Você não":       "voce nao",
+		"MAÑANA":         "manana",
+		"Straße Øl Łódź": "strasse ol lodz",
+		"tiếng Việt":     "tieng viet",
+		"ё й":            "е й",
+		"x\u0301\u0327y": "xy", // 1文字にまとめられない組み合わせ
+		"ガギ が":           "ガギ が",
+		"สวัสดี 한국어 हिन्दी": "สวัสดี 한국어 हिन्दी",
+	} {
+		if got := Fold(Normalize(in)); got != want {
+			t.Errorf("Fold(%q) = %q, want %q", in, got, want)
+		}
+	}
+	for in, want := range map[string]string{
+		"año nuevo":          "ano nuevo año",
+		"今日はcaféで、são paulo": "今日はcafeで、sao paulo café são",
+		"plain 日本語":          "plain 日本語",
+	} {
+		if got := foldText(in); got != want {
+			t.Errorf("foldText(%q) = %q, want %q", in, got, want)
+		}
+	}
+}
+
+func TestHanVariants(t *testing.T) {
+	for in, want := range map[string][][]string{
+		"比特币 价格":  {{"比特幣", "價格"}},
+		"比特幣":     {{"比特币"}},
+		"台灣":      {{"台湾"}},
+		"学習 時間":   {{"学习", "时间"}, {"學習", "時間"}},
+		"電車 おくれ":  nil, // かながあれば日本語
+		"東京タワー":   nil,
+		"bitcoin": nil,
+		"天気":      nil,
+	} {
+		if got := hanVariants(strings.Fields(in)); !reflect.DeepEqual(got, want) {
+			t.Errorf("hanVariants(%q) = %q, want %q", in, got, want)
+		}
+	}
+}
+
+// textSearch は、語を含むものを順に返す。
+type textSearch struct {
+	docs  []doc
+	asked []string
+}
+
+func (s *textSearch) Search(_ context.Context, q Query, from, size int) (hits []Hit, err error) {
+	s.asked = append(s.asked, strings.Join(q.Terms, " "))
+	for _, d := range s.docs {
+		if ContainsAll(d.SearchText, q.Terms) {
+			hits = append(hits, Hit{ID: d.ID, RawEvent: d.RawEvent})
+		}
+	}
+	hits = hits[min(from, len(hits)):]
+	return hits[:min(size, len(hits))], nil
+}
+
+// もう一方の字体の投稿は、打ったとおりの投稿で足りないときにだけ、その後ろに出す。
+func TestOtherHanFormsComeLast(t *testing.T) {
+	s := &textSearch{}
+	for _, text := range []string{"比特幣的價格", "比特币的价格", "比特币", "比特幣"} {
+		e := signed(t, keyA, 1, text)
+		s.docs = append(s.docs, doc{ID: e.ID, SearchText: text, RawEvent: string(e.Raw)})
+	}
+	for _, c := range []struct {
+		search      string
+		limit       int
+		want, asked string
+	}{
+		{"比特币", 10, "比特币的价格|比特币|比特幣的價格|比特幣", "比特币|比特幣"},
+		{"比特币", 2, "比特币的价格|比特币", "比特币"},
+		{"比特幣 價格", 10, "比特幣的價格|比特币的价格", "比特幣 價格|比特币 价格"},
+	} {
+		s.asked = nil
+		f, err := parseFilter(fmt.Appendf(nil, `{"search":%q,"limit":%d}`, c.search, c.limit))
+		if err != nil {
+			t.Fatal(err)
+		}
+		evs, _, err := NewAdapter(s, fakeDel{}, nil).search(context.Background(), f, time.Now())
+		var got []string
+		for _, e := range evs {
+			got = append(got, e.Content)
+		}
+		if strings.Join(got, "|") != c.want || strings.Join(s.asked, "|") != c.asked || err != nil {
+			t.Errorf("%s, limit %d: %q after asking %q (%v)", c.search, c.limit, got, s.asked, err)
+		}
+	}
+}
+
+// 入れ替えが終わるまでは、古い索引に合う入れ方と探し方をする。
+func TestFoldFollowsTheIndex(t *testing.T) {
+	var last string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		b, _ := io.ReadAll(r.Body)
+		last = string(b)
+		fmt.Fprint(w, `{}`)
+	}))
+	defer srv.Close()
+	ctx := context.Background()
+	note := entries([]*Event{signed(t, keyA, 1, "Você", nostr.Tag{"proxy", "x", "RSS"})}, newRepeats())
+	q := Query{Terms: []string{"você", "bom"}, Protocols: []string{"rss", "web"}}
+	odd := Query{Terms: []string{"bom"}, Protocols: []string{"rss", "?"}}
+	for version, want := range map[int32]struct{ text, must, should, flags, odd string }{
+		2: {`"search_text":"você "`, `você bom`, ``, `bridged`, `bridged`},
+		3: {`"search_text":"voce você "`, `voce bom`, `você`, `protocol:rss protocol:web`, `bridged`},
+	} {
+		x, _ := NewIndex(srv.URL, Bigram)
+		x.version.Store(version)
+		if err := x.Ingest(ctx, note); err != nil || !strings.Contains(last, want.text) {
+			t.Errorf("version %d was given %s (%v)", version, last, err)
+		}
+		ask := func(q Query) (must, should, flags string) {
+			t.Helper()
+			if _, _, err := x.Newest(ctx, q, 1); err != nil {
+				t.Fatal(err)
+			}
+			type match struct {
+				Match struct {
+					Text struct{ Query string } `json:"search_text"`
+				}
+			}
+			var body struct {
+				Query struct {
+					Bool struct {
+						Must, Should []match
+						Filter       []struct{ Terms struct{ Flags []string } }
+					}
+				}
+			}
+			if err := json.Unmarshal([]byte(last), &body); err != nil {
+				t.Fatal(err)
+			}
+			words := func(ms []match) string {
+				var out []string
+				for _, m := range ms {
+					out = append(out, m.Match.Text.Query)
+				}
+				return strings.Join(out, " ")
+			}
+			for _, f := range body.Query.Bool.Filter {
+				flags += strings.Join(f.Terms.Flags, " ")
+			}
+			return words(body.Query.Bool.Must), words(body.Query.Bool.Should), flags
+		}
+		if must, should, flags := ask(q); must != want.must || should != want.should || flags != want.flags {
+			t.Errorf("version %d was asked for %q, %q, %q", version, must, should, flags)
+		}
+		if _, _, flags := ask(odd); flags != want.odd {
+			t.Errorf("version %d, odd protocol: %q", version, flags)
+		}
+	}
+}
+
 func TestContainsAll(t *testing.T) {
 	for _, c := range []struct {
 		text, term string
@@ -98,7 +255,7 @@ func (f *fakeQuickwit) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	docs := &f.docs
-	isOld := !strings.Contains(r.URL.Path, "-v2")
+	isOld := !strings.Contains(r.URL.Path, fmt.Sprint("-v", indexVersion))
 	if isOld {
 		docs = &f.old
 	}
@@ -446,6 +603,24 @@ func TestSearchFiltersAndRefills(t *testing.T) {
 	q.Authors = []string{b.PubKey}
 	if got := contents(&filter{Query: q, limit: 100}); len(got) != 23 {
 		t.Errorf("authors: got %d, want 23 (no per-author cap)", len(got))
+	}
+}
+
+// 記号の有無が違っても、本文の確認で落とさない。
+func TestSearchIgnoresAccents(t *testing.T) {
+	s := &flagSearch{}
+	for _, text := range []string{"Você é bom", "voce e bom", "vocal"} {
+		e := signed(t, keyA, 1, text)
+		s.docs = append(s.docs, doc{ID: e.ID, RawEvent: string(e.Raw)})
+	}
+	for _, q := range []string{"voce", "VOCÊ", "você é"} {
+		f, err := parseFilter(fmt.Appendf(nil, `{"search":%q}`, q))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got, _, err := NewAdapter(s, fakeDel{}, nil).search(context.Background(), f, time.Now()); err != nil || len(got) != 2 {
+			t.Errorf("%s: %d notes (%v)", q, len(got), err)
+		}
 	}
 }
 
@@ -1546,7 +1721,7 @@ func TestRepeats(t *testing.T) {
 			t.Errorf("copied text by author %d: %q", i, got)
 		}
 	}
-	if got := flags(signed(t, keyB, 1, "転送", nostr.Tag{"proxy", "https://example.com/", "rss"})); !slices.Equal(got, []string{flagBridged}) {
+	if got := flags(signed(t, keyB, 1, "転送", nostr.Tag{"proxy", "https://example.com/", "rss"})); !slices.Equal(got, []string{flagBridged, "protocol:rss"}) {
 		t.Errorf("bridged: %q", got)
 	}
 	if got := entries([]*Event{signed(t, keyA, 1, "https://example.com/a.jpg"), signed(t, keyA, 5, "x")}, r); len(got) != 0 {
@@ -1583,7 +1758,7 @@ func (s *flagSearch) Search(_ context.Context, q Query, from, size int) (hits []
 	}
 	for _, d := range s.docs {
 		all := !slices.ContainsFunc(q.Flags, func(f string) bool { return !slices.Contains(d.Flags, f) })
-		if all && !has(d, q.NotFlags) {
+		if all && !has(d, q.NotFlags) && (len(q.Protocols) == 0 || has(d, []string{flagBridged})) {
 			hits = append(hits, Hit{ID: d.ID, RawEvent: d.RawEvent})
 		}
 	}
@@ -1756,9 +1931,32 @@ func TestRenewIndex(t *testing.T) {
 	}
 }
 
+// 入れた分が遅れて検索に出ても、欠けているとは判断しない。
+func TestRenewWaitsForLateNotes(t *testing.T) {
+	asked := 0
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		docs := 100
+		if strings.Contains(r.URL.Path, fmt.Sprint("-v", indexVersion)) {
+			if asked++; asked < 3 {
+				docs = 60
+			}
+		}
+		fmt.Fprintf(w, `{"num_published_docs":%d}`, docs)
+	}))
+	defer srv.Close()
+	idx, _ := NewIndex(srv.URL, Bigram)
+	idx.version.Store(indexVersion - 1)
+	was, now, err := (&Ingestor{idx: idx}).compareSizes(context.Background(), idx.latest())
+	if err != nil || was.Docs != 100 || now.Docs != 100 || asked != 3 {
+		t.Errorf("%d and %d notes after asking %d times (%v)", was.Docs, now.Docs, asked, err)
+	}
+}
+
 // 元データが欠けていて件数が大きく減るなら、今の索引を使い続ける。
 func TestRenewKeepsTheBetterIndex(t *testing.T) {
 	defer unwarn("renew")
+	defer func(d time.Duration) { renewSettle = d }(renewSettle)
+	renewSettle = 0
 	dir := t.TempDir()
 	kv, err := OpenKV(dir)
 	if err != nil {

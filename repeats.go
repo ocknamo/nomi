@@ -13,6 +13,19 @@ const (
 	flagRepeat  = "repeat"  // 時報など、くり返し投稿されたもの
 )
 
+// 転送元の名前は投稿者が自由に書けるため、索引に入れるのは名前らしいものだけにする。
+var protocolRe = regexp.MustCompile(`^[a-z0-9][a-z0-9._-]{0,31}$`)
+
+// protocolFlags は、転送元のプロトコルを表す印("protocol:rss" など)を返す。
+func protocolFlags(protocols []string) (flags []string) {
+	for _, p := range protocols {
+		if protocolRe.MatchString(p) {
+			flags = append(flags, "protocol:"+p)
+		}
+	}
+	return flags
+}
+
 // entry は索引に入れる投稿。
 type entry struct {
 	*Event
@@ -32,7 +45,7 @@ func entries(evs []*Event, r *repeats) (out []entry) {
 			continue
 		}
 		if e.Bridged() {
-			n.flags = append(n.flags, flagBridged)
+			n.flags = append(append(n.flags, flagBridged), protocolFlags([]string{e.Protocol()})...)
 		}
 		if r.seen(n) {
 			n.flags = append(n.flags, flagRepeat)
