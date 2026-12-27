@@ -52,6 +52,22 @@
   <ul id="warnings" hidden></ul>
   <div id="help">
     <p>[[空白で区切ると、すべての語を含む投稿を探します。ひらがな1文字からでも検索できます。||Separate words with spaces to find notes that contain all of them. Japanese works from a single character.]]</p>
+    <details id="tips"><summary>[[検索のしかた||Search tips]]</summary>
+      <dl>
+        <dt><a href="?q=[[ラーメン+東京||coffee+morning]]">[[ラーメン 東京||coffee morning]]</a></dt>
+        <dd>[[両方の語を含む投稿を探します。||Finds notes that contain both words.]]</dd>
+        <dt><a href="?q=zap">zap</a></dt>
+        <dd>[[英数字の語は、語の先頭から探します。zapsも見つかります。||Matches from the start of a word, so “zaps” is found too.]]</dd>
+        <dt><a href="?q=%23nostr">#nostr</a></dt>
+        <dd>[[ハッシュタグは、そのまま書きます。||Write hashtags as they are.]]</dd>
+        <dt><a href="?q=[[猫||cat]]+protocol:nostr">[[猫||cat]] protocol:nostr</a></dt>
+        <dd>[[ほかのSNSから転送された投稿を除きます。「転送を除く」と同じです。||Leaves out notes bridged from other networks, like “Hide bridged notes”.]]</dd>
+        <dt><a href="?q=[[猫||cat]]+protocol:activitypub">[[猫||cat]] protocol:activitypub</a></dt>
+        <dd>[[Mastodonなどから転送された投稿だけを探します。atproto(Bluesky)、rss、webも選べますが、数の少ないものは出にくいことがあります。||Finds only notes bridged from Mastodon and the like. You can also use atproto (Bluesky), rss or web, though rare ones may be missed.]]</dd>
+      </dl>
+      <p class="note">[[大文字と小文字、全角と半角は区別しません。OR、語の除外(-)、引用符での完全一致には対応していません。URLの中の文字も探せません。結果に出た投稿者を押すと、その人の投稿だけに絞れます。||Upper and lower case are treated the same. OR, excluding words (-) and exact phrases in quotes are not supported, and text inside URLs cannot be found. Press an author in the results to see only their notes.]]</p>
+      <p class="note">[[同じ書き方を、Nostrクライアントからの検索でも使えます。||The same syntax works when you search from a Nostr client.]]</p>
+    </details>
     <h2><label for="url">[[Nostrクライアントから検索する||Search from your Nostr client]]</label></h2>
     <p class="note">[[次のURLを、検索用のリレー(NIP-50)として登録します。||Add this URL as a search relay (NIP-50).]]</p>
     <div class="add">

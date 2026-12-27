@@ -40,6 +40,9 @@ select { height: 44px; margin-left: 4px; padding: 0 8px; border: 1.5px solid var
 #help .note { margin: 0 0 8px; }
 #help .add { margin: 0 0 8px; }
 summary { cursor: pointer; padding-block: 8px; }
+#tips dl { display: grid; grid-template-columns: max-content 1fr; gap: 10px 20px; margin: 4px 0 14px; }
+#tips dd { margin: 0; font-size: 14px; }
+@media (max-width: 600px) { #tips dl { grid-template-columns: 1fr; gap: 0; } #tips dd { margin-bottom: 12px; } }
 #goal { font-size: 14px; border-top: 1px solid var(--rule); padding-top: 8px; }
 #help #goal { margin-bottom: 0; }
 #free { font-size: 14px; }

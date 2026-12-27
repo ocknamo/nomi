@@ -6,7 +6,7 @@ storage:
   dataRoot: data
 category: social
 name: nomi
-version: "0.1.13"
+version: "0.1.14"
 tagline: Nostrの投稿を手元で全文検索 / Full-text search for Nostr
 description: >-
   Nostrの通常投稿(kind 1)をリレーから集め、このUmbrelの中だけで全文検索できるようにします。
@@ -35,19 +35,13 @@ description: >-
 
   At first it collects up to one million past notes. You can change the number and the relays on the settings page.
 releaseNotes: >-
-  検索語に protocol:nostr を足すと、ほかのSNSから転送された投稿を除けるようになりました。protocol:activitypub のように書くと、その転送だけを探せます。Dittoのリレーと同じ書き方なので、Nostrクライアントからも使えます。
-
-
-  0.1.12での索引の入れ替えが途中でも、更新すると続きから進みます。
+  検索画面に「検索のしかた」を足しました。語の組み合わせ方や、転送された投稿の除き方と選び方を、例から試せます。
 
 
   [English]
 
 
-  Add protocol:nostr to a search to leave out notes bridged from other networks, or write something like protocol:activitypub to find only those. The syntax is the same as on the Ditto relay, so it works from Nostr clients too.
-
-
-  If the index renewal from 0.1.12 is still running, it continues where it left off after the update.
+  Added “Search tips” to the search page, with examples you can try: combining words, and leaving out or choosing bridged notes.
 developer: ocknamo
 website: https://github.com/ocknamo/nomi
 dependencies: []

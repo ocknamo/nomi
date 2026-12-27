@@ -98,6 +98,23 @@ docker compose start nomi
 
 Deletions (kind 5) are not collected when going back. They are heavy on the relays and hardly affected the notes collected ([details](eval/sources.md)). Deletions that arrive live, or during downtime, are collected.
 
+## Writing a search
+
+The same syntax works on the search page and from Nostr clients. It is also under “Search tips” on the search page.
+
+| Example | Meaning |
+| --- | --- |
+| `coffee morning` | Contains both words |
+| `zap` | Matches from the start of a word (`zaps` is found too) |
+| `#nostr` | Write hashtags as they are |
+| `cat protocol:nostr` | Leaves out notes bridged from other networks (`bridged:false` does the same) |
+| `cat protocol:activitypub` | Only notes bridged from Mastodon and the like. Also `atproto` (Bluesky), `rss` and `web` |
+
+- OR, excluding words (`-`) and exact phrases in quotes are not supported. Quotes are ignored.
+- Other `key:value` pairs, such as `language:ja`, are ignored.
+- A search can be up to 256 bytes long.
+- Choose the time, author and number of notes on the search page, or with `since`, `until`, `authors` and `limit` (up to 100) in the filter.
+
 ## How search works
 
 - URLs and `nostr:` references are removed from the text, which is then normalized with NFKC and lowercased. Search terms get the same treatment.
@@ -106,7 +123,7 @@ Deletions (kind 5) are not collected when going back. They are heavy on the rela
 - Deleted (NIP-09) and expired (NIP-40) notes are left out.
 - Of notes with the same text, only the oldest is returned. Notes that differ only in a link count as different notes.
 - One search returns at most ten notes per author. There is no such limit when you filter by `authors`.
-- The search page leaves out notes bridged from other networks (NIP-48) unless you untick “Hide bridged notes”. From a Nostr client, add `protocol:nostr` to the search terms to leave them out (`bridged:false` does the same). `protocol:activitypub`, `protocol:atproto`, `protocol:rss` and `protocol:web` return only notes bridged from there, though rare ones may be missed. This is the same syntax as the Ditto relay. A setting leaves them out for everyone.
+- The search page leaves out notes bridged from other networks (NIP-48) unless you untick “Hide bridged notes”. From a Nostr client, add `protocol:nostr` to the search terms to leave them out. `protocol:` is the same syntax as on the Ditto relay. When you ask for bridged notes only, rare protocols may be missed. A setting leaves them out for everyone.
 - Repeated notes appear only when there are not enough other notes. These are the third and later notes by the same author that differ only in digits, such as time signals, and the third and later copies of the same text of 15 characters or more. Filtering by `authors` turns this off.
 - A REQ without `search`, a filter that combines search with tags, and writes are refused.
 
@@ -135,6 +152,8 @@ With about ten million kind 1 notes, it met the criteria both on an actual Umbre
 | Total size per note | 7 KB or less | - | - | about 0.8 KB |
 
 ## Not there yet
+
+The full list of what comes next is in [TODO.md](TODO.md) (in Japanese).
 
 - Filling gaps with NIP-77. For now it goes back using `REQ`
 - Alerts when something goes wrong. Delays in collection and the free disk space are shown under “Collection status” on the search page
