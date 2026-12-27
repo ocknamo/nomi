@@ -1,5 +1,7 @@
 # nomi
 
+[English](README.en.md)
+
 Umbrel Home 1台で動かす、Nostrのkind 1(通常投稿)専用の全文検索。[Quickwit](https://github.com/quickwit-oss/quickwit) 0.9.3を使い、[NIP-50](https://github.com/nostr-protocol/nips/blob/master/50.md)の検索リレーとして公開する。現在はPoC。
 
 ```
@@ -26,7 +28,7 @@ Nostrリレー ─→ nomi(取り込み) ─┬→ 元データ zstd圧縮JSONL 
 
 ### 外部に公開する
 
-自分のドメインとCloudflareのアカウントを使い、Cloudflare Tunnelで公開する。ルーターの設定は要らず、自宅のIPも見えない。この手順は、まだ実機で試していない。
+自分のドメインとCloudflareのアカウントを使い、Cloudflare Tunnelで公開する。ルーターの設定は要らず、自宅のIPも見えない。
 
 1. nomiの設定画面で、連絡先を書いて保存する。検索画面の下とリレーの情報(NIP-11)に出る。
 2. UmbrelのApp Storeから「Cloudflare Tunnel」を入れ、[案内](https://github.com/Radiokot/umbrel-cloudflared/wiki/How-to-set-up-Cloudflare-Tunnel-on-your-Umbrel)に沿ってトンネルのトークンを登録する。
@@ -143,4 +145,4 @@ pushのたびに、GitHub Actionsがテストとイメージの作成を行う([
 
 `main` に入った時点でUmbrelに更新の通知が出る。そのときイメージがないと、更新したアプリが止まったままになる。そのため、版を上げたブランチをpushした時点でイメージを公開している。**PRは、そのGitHub Actionsが成功してからマージする。**
 
-Umbrelの更新の説明は1つの言語しか持てないため、`releaseNotes` は日本語の下に英語を並べる。
+Umbrelの説明は1つの言語しか持てないため、`description` と `releaseNotes` は日本語の下に英語を並べる。READMEを変えたら、[README.en.md](README.en.md) も揃える。

@@ -7,7 +7,7 @@ storage:
 category: social
 name: nomi
 version: "0.1.10"
-tagline: Nostrの投稿を手元で全文検索
+tagline: Nostrの投稿を手元で全文検索 / Full-text search for Nostr
 description: >-
   Nostrの通常投稿(kind 1)をリレーから集め、このUmbrelの中だけで全文検索できるようにします。
 
@@ -19,6 +19,21 @@ description: >-
 
 
   最初は過去の投稿を100万件まで集めます。件数と、集めるリレーは画面で変えられます。
+
+
+  [English]
+
+
+  Collects regular Nostr notes (kind 1) from relays and makes them searchable on this Umbrel. The pages are in Japanese only for now.
+
+
+  Open the app to search. In a Nostr client, register ws://umbrel.local:7777 as a search relay (NIP-50).
+
+
+  There is no login, so anyone on the same LAN can search. Writes are not accepted. Changing the settings requires your Umbrel login.
+
+
+  At first it collects up to one million past notes. You can change the number and the relays on the settings page.
 releaseNotes: >-
   検索画面では、ほかのSNSから転送された投稿を最初から除くようにしました。「転送を除く」を外すと、これまでどおり出ます。Nostrクライアントからの検索は変わりません。設定画面で、誰の検索でも除くようにもできます。
 
