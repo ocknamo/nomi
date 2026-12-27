@@ -171,7 +171,7 @@ Every push makes GitHub Actions run the tests and build the image ([image.yml](.
 
 To release a new version, raise the version in `ocknamo-nomi/umbrel-app.yml` and `ocknamo-nomi/docker-compose.yml`, write the `releaseNotes`, and merge the pull request into `main`. The tag and the release notes are then created automatically.
 
-Umbrel offers the update as soon as the change reaches `main`. If the image does not exist by then, apps that update stop and stay down. The image is therefore published when a branch with a new version is pushed. **Merge the pull request only after its GitHub Actions run has succeeded.**
+Umbrel offers the update as soon as the change reaches `main`. If the image does not exist by then, apps that update stop and stay down. The image is therefore published when a branch with a new version is pushed. `main` accepts only pull requests whose `build` check has succeeded, merged by squash or rebase.
 
 Texts on the pages carry both languages, written as `[[日本語||English]]` ([lang.go](lang.go)). In the scripts, write `tr("日本語", "English")`.
 

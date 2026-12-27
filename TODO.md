@@ -17,12 +17,6 @@
 
 3. `ocknamo-nomi/docker-compose.yml` と `docker-compose.yml` の `NOMI_IMAGE_OPTIMIZER` を `https://nostr-image-optimizer.ocknamo.com/image/` にし、2つのREADMEの既定値を直して、新しいバージョンを出す。ほかの人のnomiも、最初からこのサーバーを使う。更新の説明に、中継サーバーを通ることを書く。
 
-### mainのマージの条件に、試験の成功を足す
-
-`main` は保護してある(PRが必須、force pushと削除は禁止、履歴は一直線)。残りは、Rulesetsの「Require status checks to pass」に `build` を足すこと。バージョンを上げるPRを、イメージができる前にマージしてしまうのを防ぐ。
-
-履歴を一直線に保つため、PRはスカッシュかリベースでマージする。
-
 ## 広めるために
 
 ### アプリアイコンを新しくする

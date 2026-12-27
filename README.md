@@ -166,7 +166,7 @@ pushのたびに、GitHub Actionsがテストとイメージの作成を行う([
 
 新しいバージョンを出すときは、`ocknamo-nomi/umbrel-app.yml` と `ocknamo-nomi/docker-compose.yml` のバージョンを上げ、`releaseNotes` を書いたPRを `main` にマージする。`main` に入ると、タグとリリースノートを自動で作る。
 
-`main` に入った時点でUmbrelに更新の通知が出る。そのときイメージがないと、更新したアプリが止まったままになる。そのため、バージョンを上げたブランチをpushした時点でイメージを公開している。**PRは、そのGitHub Actionsが成功してからマージする。**
+`main` に入った時点でUmbrelに更新の通知が出る。そのときイメージがないと、更新したアプリが止まったままになる。そのため、バージョンを上げたブランチをpushした時点でイメージを公開している。`main` へは、GitHub Actionsの `build` が成功したPRだけを、スカッシュかリベースでマージできる。
 
 画面に出す文は、`[[日本語||English]]` の形で両方を並べて書く([lang.go](lang.go))。スクリプトの中では `tr("日本語", "English")` と書く。
 
