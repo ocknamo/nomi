@@ -592,7 +592,7 @@ func TestPublicLimits(t *testing.T) {
 	searchWait = 250 * time.Millisecond
 	slow := &slowSearch{}
 	srv := httptest.NewServer(NewWeb(NewAdapter(slow, fakeDel{}, nil), func(context.Context) (webStats, error) {
-		return webStats{FreeBytes: 9, Contact: "npub1"}, nil
+		return webStats{FreeBytes: 9, Target: 5, Contact: "npub1", Relays: []relayState{{progress: progress{URL: "wss://a"}, Error: "dial wss://a"}}}, nil
 	}, nil))
 	defer srv.Close()
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
@@ -674,10 +674,11 @@ func TestPublicLimits(t *testing.T) {
 	if code, _ := get("/settings/", ""); code != 200 {
 		t.Errorf("/settings/ from the LAN: %d", code)
 	}
-	if _, b := get("/stats", "192.0.2.1"); !strings.Contains(b, `"free_bytes":0`) || !strings.Contains(b, `"public":true`) || !strings.Contains(b, `"contact":"npub1"`) {
+	if _, b := get("/stats", "192.0.2.1"); !strings.Contains(b, `"free_bytes":0`) || !strings.Contains(b, `"public":true`) || !strings.Contains(b, `"contact":"npub1"`) ||
+		!strings.Contains(b, `"relays":[]`) || strings.Contains(b, "wss://a") {
 		t.Errorf("/stats from outside: %s", b)
 	}
-	if _, b := get("/stats", ""); !strings.Contains(b, `"free_bytes":9`) || strings.Contains(b, "public") {
+	if _, b := get("/stats", ""); !strings.Contains(b, `"free_bytes":9`) || !strings.Contains(b, "wss://a") || strings.Contains(b, "public") {
 		t.Errorf("/stats from the LAN: %s", b)
 	}
 }

@@ -32,7 +32,7 @@ type webStats struct {
 	Relays     []relayState `json:"relays"`
 	Contact    string       `json:"contact,omitempty"`
 	Version    string       `json:"version"`
-	Public     bool         `json:"public,omitempty"` // 外から見ている。設定と空き容量は出さない
+	Public     bool         `json:"public,omitempty"` // 外から見ている。運営に関わる情報は出さない
 }
 
 // NewWeb は検索画面と設定画面を返す。WebSocketとNIP-11の要求はrelayに渡す。
@@ -74,7 +74,7 @@ func NewWeb(relay http.Handler, stats func(context.Context) (webStats, error), c
 			return
 		}
 		if public {
-			st.Public, st.FreeBytes = true, 0
+			st.Public, st.FreeBytes, st.Target, st.Relays = true, 0, 0, []relayState{}
 		}
 		h.Set("Content-Type", "application/json")
 		_ = json.NewEncoder(w).Encode(st)

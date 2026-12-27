@@ -20,7 +20,7 @@ description: >-
 
   最初は過去の投稿を100万件まで集めます。件数と、集めるリレーは画面で変えられます。
 releaseNotes: >-
-  「nomiのしくみ」のページから、特定のリレーの名前を外しました。
+  外部に公開したとき、取り込むリレーの名前や進み具合が訪問者に見えないようにしました。
 developer: ocknamo
 website: https://github.com/ocknamo/nomi
 dependencies: []

@@ -307,14 +307,12 @@ async function loadStats() {
     misses = 0;
     if (s.rebuilding >= 0) say("保存した投稿から索引を作り直しています(" + count(s.rebuilding) + "まで完了)。終わるまで、見つからない投稿があります。", true);
     else say(s.notes ? count(s.notes) + "の投稿を検索できます" : "まだ検索できる投稿がありません。取り込みが進むと増えていきます。");
-    $("range").hidden = false;
+    $("range").hidden = !!s.public; // 公開用のアドレスでは、運営に関わる情報を出さない
     $("relays").replaceChildren(...s.relays.map((x) => el("li", {},
       el("span", { textContent: x.url.replace(/^wss?:\/\//, "") }),
       el("span", { textContent: range(x, s.now), title: x.error || "" }))));
     $("goal").textContent = !s.relays.some((x) => x.enabled) ? "リレーを選んでいないため、集めるのを止めています。"
       : s.target > s.notes ? "過去の投稿を、" + count(s.target) + "になるまで集めています。" : "新着の投稿を集めています。";
-    // 公開用のアドレスから見ているときは、管理のための情報を出さない。
-    $("free").hidden = $("settings").hidden = !!s.public;
     $("free").textContent = "ディスクの空き " + Math.floor(s.free_bytes / 1e9).toLocaleString("ja-JP") + " GB";
   } catch {
     // 一時的な失敗で表示がちらつかないよう、続けて失敗したときだけ伝える。
