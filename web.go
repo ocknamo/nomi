@@ -1,11 +1,11 @@
 package main
 
 import (
-	"bytes"
 	"context"
 	"embed"
 	"encoding/json"
 	"fmt"
+	"io"
 	"io/fs"
 	"log"
 	"net"
@@ -48,20 +48,26 @@ type webStats struct {
 func NewWeb(relay http.Handler, stats func(context.Context) (webStats, error), c *Collector) http.Handler {
 	files, _ := fs.Sub(webFiles, "web")
 	static := http.FileServerFS(files)
-	pages := map[string][]byte{}
-	for _, dir := range []string{"/", "/about/"} {
-		page, _ := fs.ReadFile(files, strings.TrimPrefix(dir+"index.html", "/"))
-		// Cloudflareはno-cacheを上書きして、スクリプトとCSSをブラウザに数時間覚えさせる。
-		// 更新したら別のURLになるようにして、古いものと新しいHTMLが混ざらないようにする。
-		pages[dir] = bytes.ReplaceAll(page, []byte("{{v}}"), []byte(url.QueryEscape(version)))
-	}
-	config := http.NewCrossOriginProtection().Handler(configAPI(c, splitConfigHosts(os.Getenv("NOMI_ALLOWED_HOSTS"))))
-	cached := cacheStats(stats, 5*time.Second)
 	images, err := imageServer(os.Getenv("NOMI_IMAGE_OPTIMIZER"))
 	if err != nil {
 		log.Printf("NOMI_IMAGE_OPTIMIZER: %v: 画像を出さずに続ける", err)
 	}
-	pages["/"] = bytes.Replace(pages["/"], []byte("{{images}}"), []byte(images), 1)
+	pages := map[string]map[string]string{} // 言語とパスごとのHTML
+	for _, dir := range []string{"/", "/about/", "/settings/"} {
+		page, _ := fs.ReadFile(files, strings.TrimPrefix(dir+"index.html", "/"))
+		// Cloudflareはno-cacheを上書きして、スクリプトとCSSをブラウザに数時間覚えさせる。
+		// 更新したら別のURLになるようにして、古いものと新しいHTMLが混ざらないようにする。
+		html := strings.ReplaceAll(string(page), "{{v}}", url.QueryEscape(version))
+		html = strings.ReplaceAll(html, "{{images}}", images)
+		for _, lang := range []string{"ja", "en"} {
+			if pages[lang] == nil {
+				pages[lang] = map[string]string{}
+			}
+			pages[lang][dir] = inLang(html, lang)
+		}
+	}
+	config := http.NewCrossOriginProtection().Handler(configAPI(c, splitConfigHosts(os.Getenv("NOMI_ALLOWED_HOSTS"))))
+	cached := cacheStats(stats, 5*time.Second)
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if strings.EqualFold(r.Header.Get("Upgrade"), "websocket") || strings.Contains(r.Header.Get("Accept"), "application/nostr+json") {
 			relay.ServeHTTP(w, r)
@@ -72,10 +78,10 @@ func NewWeb(relay http.Handler, stats func(context.Context) (webStats, error), c
 		h.Set("X-Content-Type-Options", "nosniff")
 		h.Set("Referrer-Policy", "no-referrer")
 		h.Set("Cache-Control", "no-cache")
-		public := visitor(r) != ""
+		public, lang := visitor(r) != "", langOf(r)
 		// 転送先を間違えて認証のない経路につないでも、外からは設定に触れないようにする。
 		if public && strings.HasPrefix(strings.ToLower(path.Clean("/"+r.URL.Path)), "/settings") {
-			http.Error(w, "設定は、公開用のアドレスからは変えられません", http.StatusForbidden)
+			http.Error(w, inLang("[[設定は、公開用のアドレスからは変えられません||The settings cannot be changed from the public address]]", lang), http.StatusForbidden)
 			return
 		}
 		switch r.URL.Path {
@@ -84,8 +90,12 @@ func NewWeb(relay http.Handler, stats func(context.Context) (webStats, error), c
 			config.ServeHTTP(w, r)
 			return
 		default:
-			page, ok := pages[r.URL.Path]
+			page, ok := pages[lang][r.URL.Path]
 			if !ok {
+				if r.URL.Path == "/og.png" && chosenLang(r) == "en" { // 許可するパスを増やさずに済むように、同じパスで出し分ける
+					http.ServeFileFS(w, r, files, "og.en.png")
+					return
+				}
 				static.ServeHTTP(w, r)
 				return
 			}
@@ -93,7 +103,9 @@ func NewWeb(relay http.Handler, stats func(context.Context) (webStats, error), c
 				h.Set("Content-Security-Policy", strings.Replace(webCSP, "img-src 'self'", "img-src 'self' "+images, 1))
 			}
 			h.Set("Content-Type", "text/html; charset=utf-8")
-			_, _ = w.Write(bytes.Replace(page, []byte("{{ogp}}"), ogp(r), 1))
+			h.Set("Vary", "Accept-Language, Cookie")
+			rememberLang(w, r)
+			_, _ = io.WriteString(w, strings.Replace(page, "{{ogp}}", ogp(r), 1))
 			return
 		}
 		st, err := cached(r.Context())
@@ -104,6 +116,10 @@ func NewWeb(relay http.Handler, stats func(context.Context) (webStats, error), c
 		if public {
 			st.Public, st.FreeBytes, st.Target, st.Relays = true, 0, 0, []relayState{}
 			st.Warnings = nil
+		}
+		st.Warnings = slices.Clone(st.Warnings) // 元の値は、ほかの要求と分け合っている
+		for i, text := range st.Warnings {
+			st.Warnings[i] = inLang(text, lang)
 		}
 		h.Set("Content-Type", "application/json")
 		_ = json.NewEncoder(w).Encode(st)
@@ -125,29 +141,30 @@ var hostRe = regexp.MustCompile(`^[a-z0-9.-]+(:[0-9]+)?$`)
 
 // ogp は、リンクを貼られたときに出る見出しと画像を返す。画像は絶対URLで書く必要があり、
 // nomiは自分の公開アドレスを知らないため、開かれたアドレスから組み立てる。
-func ogp(r *http.Request) []byte {
+// 読みに来るのは人のブラウザではないため、言語はURLで選んだときだけ変える。
+func ogp(r *http.Request) string {
 	host := strings.ToLower(r.Host)
 	if !hostRe.MatchString(host) {
-		return nil
+		return ""
 	}
 	origin := "http://" + host
 	if r.TLS != nil || visitor(r) != "" || r.Header.Get("X-Forwarded-Proto") == "https" {
 		origin = "https://" + host
 	}
-	title, description := "nomi - Nostrの全文検索", "Nostrの投稿を全文検索できます。日本語は1文字から探せます。"
+	title, description := "[[nomi - Nostrの全文検索||nomi - Full-text search for Nostr]]", "[[Nostrの投稿を全文検索できます。日本語は1文字から探せます。||Search the full text of Nostr notes, with solid support for Japanese.]]"
 	if r.URL.Path == "/about/" {
-		title, description = "nomiのしくみ", "Nostrの投稿を集めて全文検索できるようにする、nomiの構成と動き。"
+		title, description = "[[nomiのしくみ||How nomi works]]", "[[Nostrの投稿を集めて全文検索できるようにする、nomiの構成と動き。||How nomi collects Nostr notes and makes them searchable.]]"
 	}
-	return fmt.Appendf(nil, `<meta property="og:type" content="website">
+	return inLang(fmt.Sprintf(`<meta property="og:type" content="website">
 <meta property="og:site_name" content="nomi">
 <meta property="og:title" content="%s">
 <meta property="og:description" content="%s">
-<meta property="og:url" content="%s">
-<meta property="og:image" content="%s/og.png">
+<meta property="og:url" content="%s[[||?lang=en]]">
+<meta property="og:image" content="%s/og.png[[||?lang=en]]">
 <meta property="og:image:width" content="1200">
 <meta property="og:image:height" content="630">
 <meta name="twitter:card" content="summary_large_image">
-`, title, description, origin+r.URL.Path, origin)
+`, title, description, origin+r.URL.Path, origin), chosenLang(r))
 }
 
 // configAPI は設定を返し、書き換える。allowHosts は、手元から届くHostのほかに許すもの。
@@ -158,6 +175,7 @@ func configAPI(c *Collector, allowHosts []string) http.Handler {
 		// 別表記はログインを素通りしてここへ届く。r.URL.Pathは復号済みなので、
 		// 正規表記以外は提供しない。どの版でもプロキシがブラックリストに載せる
 		// /settings/config だけに応じることで、別表記による認証回避を防ぐ。
+		fail := func(text string, status int) { http.Error(w, inLang(text, langOf(r)), status) }
 		if r.URL.EscapedPath() != "/settings/config" {
 			http.NotFound(w, r)
 			return
@@ -167,7 +185,7 @@ func configAPI(c *Collector, allowHosts []string) http.Handler {
 		// Origin==Hostを成立させる)はすり抜ける。手元から届くHostに限ることで塞ぐ。
 		// 検索結果から外したものの一覧も含むため、読み取りも同じく制限する。
 		if !configAllowsHost(r.Host, allowHosts) {
-			http.Error(w, "このアドレスからは設定を開けません", http.StatusForbidden)
+			fail("[[このアドレスからは設定を開けません||The settings cannot be opened from this address]]", http.StatusForbidden)
 			return
 		}
 		switch r.Method {
@@ -175,17 +193,17 @@ func configAPI(c *Collector, allowHosts []string) http.Handler {
 		case http.MethodPut:
 			var s settings
 			if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 64<<10)).Decode(&s); err != nil {
-				http.Error(w, "読み取れない内容です", http.StatusBadRequest)
+				fail("[[読み取れない内容です||Could not read the request]]", http.StatusBadRequest)
 				return
 			}
 			s, err := s.check()
 			if err != nil {
-				http.Error(w, err.Error(), http.StatusBadRequest)
+				fail(err.Error(), http.StatusBadRequest)
 				return
 			}
 			if err := c.Save(s); err != nil {
 				log.Printf("settings: %v", err)
-				http.Error(w, "保存できませんでした", http.StatusInternalServerError)
+				fail("[[保存できませんでした||Could not save]]", http.StatusInternalServerError)
 				return
 			}
 			log.Printf("settings: target = %d, relays = %s", s.Target, strings.Join(s.Relays, " "))

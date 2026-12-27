@@ -53,7 +53,7 @@ func loadSettings(data string, fallback settings) (settings, error) {
 		if err := os.Rename(settingsFile(data), broken); err != nil {
 			return settings{}, err
 		}
-		warn("settings", "設定のファイルが壊れていたため、最初の設定で動いています。連絡先と、検索結果に出さない投稿の指定も消えています。設定を確かめて、保存し直してください。")
+		warn("settings", "[[設定のファイルが壊れていたため、最初の設定で動いています。連絡先と、検索結果に出さない投稿の指定も消えています。設定を確かめて、保存し直してください。||The settings file was damaged, so nomi is running with the original settings. The contact and the list of hidden notes are gone too. Please check the settings and save them again.]]")
 		return fallback, nil
 	}
 	return s, nil
@@ -61,7 +61,7 @@ func loadSettings(data string, fallback settings) (settings, error) {
 
 func (s settings) check() (settings, error) {
 	if s.Target < 0 || s.Target > maxTarget {
-		return s, fmt.Errorf("集める件数は0から%d億件までです", maxTarget/100_000_000)
+		return s, fmt.Errorf("[[集める件数は0から%d億件までです||The number of notes must be between 0 and %d million]]", maxTarget/100_000_000, maxTarget/1_000_000)
 	}
 	urls, err := checkRelays(s.Relays)
 	if err != nil {
@@ -82,7 +82,7 @@ func checkRelays(urls []string) ([]string, error) {
 	for _, s := range urls {
 		u, err := url.Parse(strings.TrimSpace(s))
 		if err != nil || (u.Scheme != "wss" && u.Scheme != "ws") || u.Hostname() == "" || u.User != nil || u.Fragment != "" || len(s) > 200 {
-			return nil, fmt.Errorf("リレーのURLとして読めません: %.200s", s)
+			return nil, fmt.Errorf("[[リレーのURLとして読めません||Not a relay URL]]: %.200s", s)
 		}
 		u.Host = strings.ToLower(u.Host)
 		if u.Path == "/" {
@@ -93,7 +93,7 @@ func checkRelays(urls []string) ([]string, error) {
 		}
 	}
 	if len(out) > maxRelays {
-		return nil, fmt.Errorf("選べるリレーは%d個までです", maxRelays)
+		return nil, fmt.Errorf("[[選べるリレーは%[1]d個までです||You can choose up to %[1]d relays]]", maxRelays)
 	}
 	return out, nil
 }

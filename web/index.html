@@ -1,10 +1,10 @@
 <!DOCTYPE html>
-<html lang="ja">
+<html lang="[[ja||en]]">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>nomi - Nostrの全文検索</title>
-<meta name="description" content="Nostrの投稿を全文検索できます。日本語は1文字から探せます。">
+<title>[[nomi - Nostrの全文検索||nomi - Full-text search for Nostr]]</title>
+<meta name="description" content="[[Nostrの投稿を全文検索できます。日本語は1文字から探せます。||Search the full text of Nostr notes, with solid support for Japanese.]]">
 {{ogp}}<meta name="images" content="{{images}}">
 <link rel="icon" href="icon.svg" type="image/svg+xml">
 <link rel="stylesheet" href="style.css?v={{v}}">
@@ -15,32 +15,32 @@
     <h1><a href="./">nomi</a></h1>
     <form id="form" role="search">
       <div class="box">
-        <input id="q" name="q" type="search" aria-label="検索語" placeholder="Nostrの投稿を検索" autocomplete="off" autocapitalize="off" spellcheck="false" enterkeyhint="search" autofocus>
-        <button id="go">検索</button>
+        <input id="q" name="q" type="search" aria-label="[[検索語||Search terms]]" placeholder="[[Nostrの投稿を検索||Search Nostr notes]]" autocomplete="off" autocapitalize="off" spellcheck="false" enterkeyhint="search" autofocus>
+        <button id="go">[[検索||Search]]</button>
       </div>
       <div class="opts">
-        <label>期間
+        <label>[[期間||Time]]
           <select id="t" name="t">
-            <option value="">すべて</option>
-            <option value="1">24時間以内</option>
-            <option value="7">1週間以内</option>
-            <option value="30">1か月以内</option>
-            <option value="365">1年以内</option>
-            <option value="dates">日付を指定</option>
+            <option value="">[[すべて||Any time]]</option>
+            <option value="1">[[24時間以内||Past 24 hours]]</option>
+            <option value="7">[[1週間以内||Past week]]</option>
+            <option value="30">[[1か月以内||Past month]]</option>
+            <option value="365">[[1年以内||Past year]]</option>
+            <option value="dates">[[日付を指定||Choose dates]]</option>
           </select>
         </label>
-        <label>並び順
+        <label>[[並び順||Sort by]]
           <select id="s" name="s">
-            <option value="">関連度</option>
-            <option value="new">新しい順</option>
+            <option value="">[[関連度||Relevance]]</option>
+            <option value="new">[[新しい順||Newest]]</option>
           </select>
         </label>
-        <label id="showpics" class="switch" hidden><input id="pics" type="checkbox"> 画像を表示</label>
-        <label id="showbridged" class="switch" title="MastodonやBlueskyなどから自動で転送された投稿を除きます"><input id="nobridged" type="checkbox"> 転送を除く</label>
+        <label id="showpics" class="switch" hidden><input id="pics" type="checkbox"> [[画像を表示||Show images]]</label>
+        <label id="showbridged" class="switch" title="[[MastodonやBlueskyなどから自動で転送された投稿を除きます||Leaves out posts copied automatically from Mastodon, Bluesky and other networks]]"><input id="nobridged" type="checkbox"> [[転送を除く||Hide bridged notes]]</label>
         <span id="dates" hidden>
-          <input id="from" name="from" type="date" aria-label="この日から">
-          <span>〜</span>
-          <input id="to" name="to" type="date" aria-label="この日まで">
+          <input id="from" name="from" type="date" aria-label="[[この日から||From this day]]">
+          <span>[[〜||to]]</span>
+          <input id="to" name="to" type="date" aria-label="[[この日まで||Until this day]]">
         </span>
         <button id="by" type="button" hidden></button>
       </div>
@@ -51,26 +51,27 @@
   <p id="status" role="status"></p>
   <ul id="warnings" hidden></ul>
   <div id="help">
-    <p>空白で区切ると、すべての語を含む投稿を探します。ひらがな1文字からでも検索できます。</p>
-    <h2><label for="url">Nostrクライアントから検索する</label></h2>
-    <p class="note">次のURLを、検索用のリレー(NIP-50)として登録します。</p>
+    <p>[[空白で区切ると、すべての語を含む投稿を探します。ひらがな1文字からでも検索できます。||Separate words with spaces to find notes that contain all of them. Japanese works from a single character.]]</p>
+    <h2><label for="url">[[Nostrクライアントから検索する||Search from your Nostr client]]</label></h2>
+    <p class="note">[[次のURLを、検索用のリレー(NIP-50)として登録します。||Add this URL as a search relay (NIP-50).]]</p>
     <div class="add">
       <input id="url" type="text" readonly>
-      <button id="copy" type="button">コピー</button>
+      <button id="copy" type="button">[[コピー||Copy]]</button>
     </div>
-    <p id="plain" class="note" hidden>https のサイトとして動くクライアントからは、このURL(ws://)につながりません。アプリとして入れたクライアントで使えます。</p>
-    <details id="range" hidden><summary>取り込みの状態</summary><ul id="relays"></ul><p id="goal"></p><p id="free"></p><p id="settings"><a href="settings/">設定を変える</a></p></details>
+    <p id="plain" class="note" hidden>[[https のサイトとして動くクライアントからは、このURL(ws://)につながりません。アプリとして入れたクライアントで使えます。||Clients that run as an https website cannot connect to this URL (ws://). It works in clients installed as apps.]]</p>
+    <details id="range" hidden><summary>[[取り込みの状態||Collection status]]</summary><ul id="relays"></ul><p id="goal"></p><p id="free"></p><p id="settings"><a href="settings/">[[設定を変える||Change the settings]]</a></p></details>
   </div>
   <ol id="results"></ol>
-  <button id="more" type="button" hidden>もっと見る</button>
+  <button id="more" type="button" hidden>[[もっと見る||Show more]]</button>
   <p id="contact" class="note" hidden></p>
 </main>
 <footer class="in">
-  <a href="about/">nomiのしくみ</a>
-  <a href="https://github.com/ocknamo/nomi" target="_blank" rel="noopener noreferrer">ソースコード</a>
+  <a href="about/">[[nomiのしくみ||How nomi works]]</a>
+  <a href="https://github.com/ocknamo/nomi" target="_blank" rel="noopener noreferrer">[[ソースコード||Source code]]</a>
+  <a id="lang" href="?lang=[[en||ja]]" lang="[[en||ja]]">[[English||日本語]]</a>
   <span id="version"></span>
 </footer>
-<noscript><p class="in">検索にはJavaScriptが必要です。</p></noscript>
+<noscript><p class="in">[[検索にはJavaScriptが必要です。||Searching requires JavaScript.]]</p></noscript>
 <script type="module" src="app.js?v={{v}}"></script>
 </body>
 </html>

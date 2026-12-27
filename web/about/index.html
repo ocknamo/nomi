@@ -1,12 +1,12 @@
 <!DOCTYPE html>
-<html lang="ja">
+<html lang="[[ja||en]]">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>nomiのしくみ</title>
-<meta name="description" content="Nostrの投稿を集めて全文検索できるようにする、nomiの構成と動き。">
+<title>[[nomiのしくみ||How nomi works]]</title>
+<meta name="description" content="[[Nostrの投稿を集めて全文検索できるようにする、nomiの構成と動き。||How nomi collects Nostr notes and makes them searchable.]]">
 {{ogp}}<link rel="icon" href="../icon.svg" type="image/svg+xml">
-<link rel="stylesheet" href="../style.css">
+<link rel="stylesheet" href="../style.css?v={{v}}">
 <link rel="stylesheet" href="about.css?v={{v}}">
 </head>
 <body>
@@ -17,125 +17,125 @@
 </header>
 <main>
 <section class="band tint"><div class="in hero"><div>
-<h1>元データさえ残せば、検索はいつでも作り直せる</h1>
-<p>nomiは、Nostrの通常投稿(kind 1)をリレーから集め、家庭用サーバーのUmbrel Home 1台で全文検索できるようにします。受け取った投稿は、そのままの形でファイルに保存します。これを「元データ」と呼び、検索用の索引はここから作ります。ブラウザやNostrクライアントから検索できます。</p>
-<p>ボタンを押すと、それぞれの経路だけが残ります。</p>
-<div class="btns" role="group" aria-label="強調する経路">
-<button id="f-all" data-f="all" aria-pressed="true">全体</button>
-<button id="f-ingest" data-f="ingest" aria-pressed="false">取り込む</button>
-<button id="f-search" data-f="search" aria-pressed="false">検索する</button>
-<button id="f-del" data-f="del" aria-pressed="false">消す</button>
-<button id="f-rebuild" data-f="rebuild" aria-pressed="false">作り直す</button>
+<h1>[[元データさえ残せば、検索はいつでも作り直せる||Keep the raw data, and the search can always be rebuilt]]</h1>
+<p>[[nomiは、Nostrの通常投稿(kind 1)をリレーから集め、家庭用サーバーのUmbrel Home 1台で全文検索できるようにします。受け取った投稿は、そのままの形でファイルに保存します。これを「元データ」と呼び、検索用の索引はここから作ります。ブラウザやNostrクライアントから検索できます。||nomi collects regular Nostr notes (kind 1) from relays and makes them searchable on a single home server, an Umbrel Home. It stores each note in a file exactly as it was received. This is the “raw data”, and the search index is built from it. You can search from a browser or a Nostr client.]]</p>
+<p>[[ボタンを押すと、それぞれの経路だけが残ります。||Press a button to see only that path.]]</p>
+<div class="btns" role="group" aria-label="[[強調する経路||Path to highlight]]">
+<button id="f-all" data-f="all" aria-pressed="true">[[全体||Everything]]</button>
+<button id="f-ingest" data-f="ingest" aria-pressed="false">[[取り込む||Collect]]</button>
+<button id="f-search" data-f="search" aria-pressed="false">[[検索する||Search]]</button>
+<button id="f-del" data-f="del" aria-pressed="false">[[消す||Delete]]</button>
+<button id="f-rebuild" data-f="rebuild" aria-pressed="false">[[作り直す||Rebuild]]</button>
 </div></div>
 <figure>
-<div class="scroll" tabindex="0" aria-label="構成図(横にスクロールできます)">
-<svg id="map" data-flow="all" viewBox="0 0 760 680" role="img" aria-label="Nostrリレーから届いた投稿を、nomiの取り込みが元データ、Quickwit、Pebbleの順に保存する。ブラウザやNostrクライアントの検索はnomiの検索の窓口が受け、Quickwitの候補をPebbleの削除記録と照合して返す。元データは外付けHDDにバックアップし、Quickwitの索引は元データから作り直せる。">
+<div class="scroll" tabindex="0" aria-label="[[構成図(横にスクロールできます)||Diagram (scrolls sideways)]]">
+<svg id="map" data-flow="all" viewBox="0 0 760 680" role="img" aria-label="[[Nostrリレーから届いた投稿を、nomiの取り込みが元データ、Quickwit、Pebbleの順に保存する。ブラウザやNostrクライアントの検索はnomiの検索の窓口が受け、Quickwitの候補をPebbleの削除記録と照合して返す。元データは外付けHDDにバックアップし、Quickwitの索引は元データから作り直せる。||Notes arrive from Nostr relays, and the collector in nomi stores them in the raw data, Quickwit and Pebble, in that order. Searches from browsers and Nostr clients go to the search service in nomi, which checks the candidates from Quickwit against the deletions recorded in Pebble before returning them. The raw data is backed up to an external drive, and the Quickwit index can be rebuilt from the raw data.]]">
 <defs><marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="11" markerHeight="11" markerUnits="userSpaceOnUse" orient="auto-start-reverse"><path d="M0 0 10 5 0 10z" fill="context-stroke"/></marker></defs>
 <rect class="f" x="8" y="126" width="744" height="426" stroke-dasharray="7 5"/>
-<text x="370" y="150">Umbrel Home(1つのUmbrelアプリ)</text>
+<text x="370" y="150">[[Umbrel Home(1つのUmbrelアプリ)||Umbrel Home (one Umbrel app)]]</text>
 <rect class="f" x="24" y="166" width="712" height="150"/>
-<text x="370" y="190">nomi(1プロセス、メモリ上限1GB)</text>
+<text x="370" y="190">[[nomi(1プロセス、メモリ上限1GB)||nomi (one process, up to 1 GB of memory)]]</text>
 
-<g class="p" data-in="ingest del"><rect class="b" x="40" y="14" width="220" height="58"/><text class="t" x="150" y="39">Nostrリレー</text><text x="150" y="59">公開されているもの</text></g>
-<g class="p" data-in="search"><rect class="b" x="500" y="14" width="220" height="58"/><text class="t" x="610" y="39">ブラウザ、クライアント</text><text x="610" y="59">LANや公開用のURLから</text></g>
+<g class="p" data-in="ingest del"><rect class="b" x="40" y="14" width="220" height="58"/><text class="t" x="150" y="39">[[Nostrリレー||Nostr relays]]</text><text x="150" y="59">[[公開されているもの||open to the public]]</text></g>
+<g class="p" data-in="search"><rect class="b" x="500" y="14" width="220" height="58"/><text class="t" x="610" y="39">[[ブラウザ、クライアント||Browsers, clients]]</text><text x="610" y="59">[[LANや公開用のURLから||from the LAN or a public URL]]</text></g>
 
-<g class="p" data-in="ingest del"><rect class="b" x="48" y="206" width="204" height="90"/><text class="t" x="150" y="246">取り込み</text><text x="150" y="270">重複と署名を確かめる</text></g>
-<g class="p" data-in="search del"><rect class="b" x="508" y="206" width="204" height="90"/><text class="t" x="610" y="246">検索の窓口</text><text x="610" y="270">検索画面とNIP-50</text></g>
-<g class="p" data-in="ingest search del rebuild"><path class="b" d="M320 222a60 11 0 0 1 120 0v64a60 11 0 0 1-120 0z"/><path class="f" d="M320 222a60 11 0 0 0 120 0"/><text class="t" x="380" y="258">Pebble</text><text x="380" y="279">既読ID、削除</text></g>
-<g class="p k" data-in="ingest del rebuild"><path class="b" d="M48 402a102 14 0 0 1 204 0v96a102 14 0 0 1-204 0z"/><path class="b" d="M48 402a102 14 0 0 0 204 0"/><text class="t" x="150" y="452">元データ</text><text x="150" y="476">受け取った形のまま圧縮</text></g>
-<g class="p" data-in="ingest search del rebuild"><rect class="f" x="368" y="386" width="368" height="148"/><text x="552" y="410">Quickwit(メモリ上限8GB)</text><path class="b" d="M452 434a100 11 0 0 1 200 0v72a100 11 0 0 1-200 0z"/><path class="f" d="M452 434a100 11 0 0 0 200 0"/><text class="t" x="552" y="474">全文検索の索引</text><text x="552" y="496">kind 1だけ、2文字単位</text></g>
+<g class="p" data-in="ingest del"><rect class="b" x="48" y="206" width="204" height="90"/><text class="t" x="150" y="246">[[取り込み||Collector]]</text><text x="150" y="270">[[重複と署名を確かめる||checks IDs and signatures]]</text></g>
+<g class="p" data-in="search del"><rect class="b" x="508" y="206" width="204" height="90"/><text class="t" x="610" y="246">[[検索の窓口||Search service]]</text><text x="610" y="270">[[検索画面とNIP-50||search page and NIP-50]]</text></g>
+<g class="p" data-in="ingest search del rebuild"><path class="b" d="M320 222a60 11 0 0 1 120 0v64a60 11 0 0 1-120 0z"/><path class="f" d="M320 222a60 11 0 0 0 120 0"/><text class="t" x="380" y="258">Pebble</text><text x="380" y="279">[[既読ID、削除||IDs, deletions]]</text></g>
+<g class="p k" data-in="ingest del rebuild"><path class="b" d="M48 402a102 14 0 0 1 204 0v96a102 14 0 0 1-204 0z"/><path class="b" d="M48 402a102 14 0 0 0 204 0"/><text class="t" x="150" y="452">[[元データ||Raw data]]</text><text x="150" y="476">[[受け取った形のまま圧縮||as received, compressed]]</text></g>
+<g class="p" data-in="ingest search del rebuild"><rect class="f" x="368" y="386" width="368" height="148"/><text x="552" y="410">[[Quickwit(メモリ上限8GB)||Quickwit (up to 8 GB of memory)]]</text><path class="b" d="M452 434a100 11 0 0 1 200 0v72a100 11 0 0 1-200 0z"/><path class="f" d="M452 434a100 11 0 0 0 200 0"/><text class="t" x="552" y="474">[[全文検索の索引||Search index]]</text><text x="552" y="496">[[kind 1だけ、2文字単位||kind 1, character pairs]]</text></g>
 
-<g class="p e" data-in="ingest del"><path d="M150 72V204" marker-end="url(#a)"/><text class="l" x="162" y="104">投稿と削除依頼</text></g>
-<g class="p e" data-in="ingest del"><path d="M110 296V390" marker-end="url(#a)"/><text class="r" x="100" y="352">追記</text></g>
-<g class="p e" data-in="ingest del"><path d="M210 296V348H410V384" marker-end="url(#a)"/><text x="310" y="339">登録、1日1回の削除</text></g>
-<g class="p e" data-in="ingest del"><path d="M252 250H318" marker-end="url(#a)"/><text x="285" y="240">記録</text></g>
-<g class="p e" data-in="search"><path d="M590 72V204" marker-end="url(#a)"/><path d="M630 204V74" marker-end="url(#a)"/><text class="r" x="580" y="104">検索語</text><text class="l" x="640" y="104">投稿</text></g>
-<g class="p e" data-in="search"><path d="M590 296V384" marker-end="url(#a)"/><path d="M630 386V298" marker-end="url(#a)"/><text class="r" x="580" y="352">問い合わせ</text><text class="l" x="640" y="352">候補</text></g>
-<g class="p e" data-in="search del"><path d="M508 250H442" marker-end="url(#a)"/><text x="475" y="240">照合</text></g>
-<g class="p e" data-in="rebuild"><path d="M252 460H366" stroke-dasharray="8 5" marker-end="url(#a)"/><text x="309" y="449">作り直す</text></g>
-<g class="p" data-in="rebuild"><rect class="b" x="40" y="608" width="220" height="58"/><text class="t" x="150" y="633">外付けHDD</text><text x="150" y="653">umbrelOSのバックアップ</text></g>
-<g class="p e" data-in="rebuild"><path d="M120 512V606" marker-end="url(#a)"/><path d="M180 606V514" stroke-dasharray="8 5" marker-end="url(#a)"/><text class="r" x="110" y="580">1時間ごと</text><text class="l" x="190" y="580">壊れたら戻す</text></g>
+<g class="p e" data-in="ingest del"><path d="M150 72V204" marker-end="url(#a)"/><text class="l" x="162" y="104">[[投稿と削除依頼||notes, deletions]]</text></g>
+<g class="p e" data-in="ingest del"><path d="M110 296V390" marker-end="url(#a)"/><text class="r" x="100" y="352">[[追記||append]]</text></g>
+<g class="p e" data-in="ingest del"><path d="M210 296V348H410V384" marker-end="url(#a)"/><text x="310" y="339">[[登録、1日1回の削除||add; delete once a day]]</text></g>
+<g class="p e" data-in="ingest del"><path d="M252 250H318" marker-end="url(#a)"/><text x="285" y="240">[[記録||record]]</text></g>
+<g class="p e" data-in="search"><path d="M590 72V204" marker-end="url(#a)"/><path d="M630 204V74" marker-end="url(#a)"/><text class="r" x="580" y="104">[[検索語||terms]]</text><text class="l" x="640" y="104">[[投稿||notes]]</text></g>
+<g class="p e" data-in="search"><path d="M590 296V384" marker-end="url(#a)"/><path d="M630 386V298" marker-end="url(#a)"/><text class="r" x="580" y="352">[[問い合わせ||query]]</text><text class="l" x="640" y="352">[[候補||candidates]]</text></g>
+<g class="p e" data-in="search del"><path d="M508 250H442" marker-end="url(#a)"/><text x="475" y="240">[[照合||check]]</text></g>
+<g class="p e" data-in="rebuild"><path d="M252 460H366" stroke-dasharray="8 5" marker-end="url(#a)"/><text x="309" y="449">[[作り直す||rebuild]]</text></g>
+<g class="p" data-in="rebuild"><rect class="b" x="40" y="608" width="220" height="58"/><text class="t" x="150" y="633">[[外付けHDD||External drive]]</text><text x="150" y="653">[[umbrelOSのバックアップ||umbrelOS backup]]</text></g>
+<g class="p e" data-in="rebuild"><path d="M120 512V606" marker-end="url(#a)"/><path d="M180 606V514" stroke-dasharray="8 5" marker-end="url(#a)"/><text class="r" x="110" y="580">[[1時間ごと||hourly]]</text><text class="l" x="190" y="580">[[壊れたら戻す||restore if lost]]</text></g>
 </svg></div>
-<figcaption><span class="hint">図は横にスクロールできます。</span>実線は常に動く経路、破線は必要なときだけ動く経路です。塗りつぶした元データだけが、失うと取り直すしかないデータなので、これだけをバックアップします。</figcaption>
+<figcaption><span class="hint">[[図は横にスクロールできます。||The diagram scrolls sideways. ]]</span>[[実線は常に動く経路、破線は必要なときだけ動く経路です。塗りつぶした元データだけが、失うと取り直すしかないデータなので、これだけをバックアップします。||Solid lines are always active. Dashed lines are used only when needed. The raw data, shown filled in, is the only part that would have to be collected again if lost, so it is the only part that is backed up.]]</figcaption>
 </figure>
 </div></section>
 
 <section class="band"><div class="in">
-<div class="flow"><div><h2>取り込む: 先に保存し、それから索引に入れる</h2><p>最後に「ここまで済んだ」と記録するので、途中で止まっても、その分を取り直すだけで抜けません。二重に入った投稿は、検索と作り直しのときに1つにまとめます。</p></div>
+<div class="flow"><div><h2>[[取り込む: 先に保存し、それから索引に入れる||Collect: store first, then add to the index]]</h2><p>[[最後に「ここまで済んだ」と記録するので、途中で止まっても、その分を取り直すだけで抜けません。二重に入った投稿は、検索と作り直しのときに1つにまとめます。||The progress is recorded last. If nomi stops partway, it only has to collect that part again, and nothing goes missing. Notes stored twice are merged when searching and when rebuilding.]]</p></div>
 <ol>
-<li><b>リレーから受け取る</b>新着を購読しながら、停止中の抜けを埋めます。過去分は、指定した件数に届くまで、1ページごとに休みながら遡ります。接続は1つのリレーに1本だけです。遡る途中に不自然な空白があれば、取り直して確かめます。</li>
-<li><b>ふるいにかける</b>Pebbleで既読のIDを飛ばし、残りはIDと署名が正しいかを検証します。</li>
-<li><b>元データとして保存する</b>署名を含む元のJSONを圧縮し、ディスクへの書き込みを確定させます。</li>
-<li><b>Quickwitに登録する</b>削除済みを除いたkind 1だけを入れます。検索できるまで約30秒です。</li>
-<li><b>Pebbleに記録する</b>既読ID、削除、リレーごとの進み具合をまとめて残します。</li>
+<li>[[<b>リレーから受け取る</b>新着を購読しながら、停止中の抜けを埋めます。過去分は、指定した件数に届くまで、1ページごとに休みながら遡ります。接続は1つのリレーに1本だけです。遡る途中に不自然な空白があれば、取り直して確かめます。||<b>Receive from the relays</b>nomi subscribes to new notes and fills in what it missed while stopped. For past notes, it goes back page by page, with pauses, until it holds the number you chose. It keeps one connection per relay. If it finds an unnatural gap on the way, it fetches that period again to make sure.]]</li>
+<li>[[<b>ふるいにかける</b>Pebbleで既読のIDを飛ばし、残りはIDと署名が正しいかを検証します。||<b>Filter</b>IDs already recorded in Pebble are skipped. For the rest, the ID and the signature are verified.]]</li>
+<li>[[<b>元データとして保存する</b>署名を含む元のJSONを圧縮し、ディスクへの書き込みを確定させます。||<b>Store as raw data</b>The original JSON, signature included, is compressed and flushed to disk.]]</li>
+<li>[[<b>Quickwitに登録する</b>削除済みを除いたkind 1だけを入れます。検索できるまで約30秒です。||<b>Add to Quickwit</b>Only kind 1 notes that have not been deleted are added. They can be searched after about 30 seconds.]]</li>
+<li>[[<b>Pebbleに記録する</b>既読ID、削除、リレーごとの進み具合をまとめて残します。||<b>Record in Pebble</b>The IDs, the deletions and the progress for each relay are saved together.]]</li>
 </ol></div>
 
-<div class="flow"><div><h2>検索する: 広く集めてから、本文で確かめる</h2><p>Quickwitは本文を2文字ずつに区切って探します。取りこぼしがない代わりに余分な候補が混じるので、検索の窓口が除きます。</p>
-<div class="ex"><p>例: 「東京都」は「東京」と「京都」の両方を含む投稿を探します。</p>
-<div><span><mark>東京都</mark>の天気</span><b>返す</b></div>
-<div><span><mark>東京</mark>から<mark>京都</mark>へ</span><b>除く</b></div></div></div>
+<div class="flow"><div><h2>[[検索する: 広く集めてから、本文で確かめる||Search: gather widely, then check the text]]</h2><p>[[Quickwitは本文を2文字ずつに区切って探します。取りこぼしがない代わりに余分な候補が混じるので、検索の窓口が除きます。||Quickwit splits the text into pairs of characters. This misses nothing but brings in extra candidates, which the search service removes.]]</p>
+<div class="ex"><p>[[例: 「東京都」は「東京」と「京都」の両方を含む投稿を探します。||Example: a search for 東京都 (Tokyo) looks for notes that contain both 東京 (Tokyo) and 京都 (Kyoto).]]</p>
+<div><span><mark>東京都</mark>の天気</span><b>[[返す||Kept]]</b></div>
+<div><span><mark>東京</mark>から<mark>京都</mark>へ</span><b>[[除く||Removed]]</b></div></div></div>
 <ol>
-<li><b>検索語を受け取る</b>NIP-50の検索だけに答えます。書き込みや、検索語のない問い合わせは断ります。</li>
-<li><b>表記を揃える</b>全角と半角、大文字と小文字の違いをなくします。本文も登録時に同じ処理をしています。</li>
-<li><b>候補を取る</b>Quickwitが関連度順に返します。1文字の検索は新しい順です。</li>
-<li><b>余分なものを除く</b>検索語を含まないもの、削除済み、期限切れ、運営者が外した投稿を除きます。同じ本文の投稿は、いちばん古いものだけを残します。検索画面では、ほかのSNSから転送された投稿も除きます。「転送を除く」を外すと出ます。同じ投稿者は10件までですが、投稿者を絞り込むと上限はなくなります。</li>
-<li><b>元の投稿を返す</b>署名付きのまま返すので、クライアント側でも検証できます。</li>
+<li>[[<b>検索語を受け取る</b>NIP-50の検索だけに答えます。書き込みや、検索語のない問い合わせは断ります。||<b>Receive the terms</b>nomi answers NIP-50 searches only. Writes, and requests without search terms, are refused.]]</li>
+<li>[[<b>表記を揃える</b>全角と半角、大文字と小文字の違いをなくします。本文も登録時に同じ処理をしています。||<b>Even out the spelling</b>Full-width and half-width forms, and upper and lower case, are treated as the same. The notes went through the same step when they were added.]]</li>
+<li>[[<b>候補を取る</b>Quickwitが関連度順に返します。1文字の検索は新しい順です。||<b>Get the candidates</b>Quickwit returns them by relevance. A search for a single character returns the newest first.]]</li>
+<li>[[<b>余分なものを除く</b>検索語を含まないもの、削除済み、期限切れ、運営者が外した投稿を除きます。同じ本文の投稿は、いちばん古いものだけを残します。検索画面では、ほかのSNSから転送された投稿も除きます。「転送を除く」を外すと出ます。同じ投稿者は10件までですが、投稿者を絞り込むと上限はなくなります。||<b>Remove the extras</b>Notes that do not contain the terms, deleted and expired notes, and notes hidden by the operator are removed. Of notes with the same text, only the oldest stays. The search page also hides notes bridged from other networks, unless you untick “Hide bridged notes”. Each author gets at most ten notes, with no limit when you filter by author.]]</li>
+<li>[[<b>元の投稿を返す</b>署名付きのまま返すので、クライアント側でも検証できます。||<b>Return the original notes</b>They come with their signatures, so the client can verify them too.]]</li>
 </ol></div>
 
-<div class="flow"><div><h2>消す: まず結果から外し、後で索引から消す</h2><p>投稿した本人の削除依頼(kind 5)だけが効きます。</p></div>
+<div class="flow"><div><h2>[[消す: まず結果から外し、後で索引から消す||Delete: hide at once, remove from the index later]]</h2><p>[[投稿した本人の削除依頼(kind 5)だけが効きます。||Only a deletion request (kind 5) from the author takes effect.]]</p></div>
 <ol>
-<li><b>記録する</b>対象のIDと依頼者の組をPebbleに残します。この時点で検索結果に出なくなります。</li>
-<li><b>索引から消す</b>1日1回、Quickwitにまとめて削除を頼みます。登録から2日ほどたったデータに反映されます。</li>
-<li><b>元データには残る</b>元データは追記だけなので、削除された投稿も残ります。作り直すときに除きます。</li>
+<li>[[<b>記録する</b>対象のIDと依頼者の組をPebbleに残します。この時点で検索結果に出なくなります。||<b>Record</b>The ID and the requester are saved together in Pebble. From this point the note no longer appears in results.]]</li>
+<li>[[<b>索引から消す</b>1日1回、Quickwitにまとめて削除を頼みます。登録から2日ほどたったデータに反映されます。||<b>Remove from the index</b>Once a day, Quickwit is asked to delete them all together. This reaches data that was added about two days earlier or more.]]</li>
+<li>[[<b>元データには残る</b>元データは追記だけなので、削除された投稿も残ります。作り直すときに除きます。||<b>Stays in the raw data</b>The raw data is only ever added to, so deleted notes remain there. They are left out when rebuilding.]]</li>
 </ol></div>
 
-<div class="flow"><div><h2>作り直す: 元データを読み直して索引を入れ替える</h2><p>バックアップから戻したときは、起動すると自動で始まります。文字の区切り方を変えるときは、検索を止めて <code>reindex</code> を実行します。</p></div>
+<div class="flow"><div><h2>[[作り直す: 元データを読み直して索引を入れ替える||Rebuild: read the raw data again and replace the index]]</h2><p>[[バックアップから戻したときは、起動すると自動で始まります。文字の区切り方を変えるときは、検索を止めて <code>reindex</code> を実行します。||After a restore from a backup, this starts by itself when nomi starts. To change how text is split, stop the search and run <code>reindex</code>.]]</p></div>
 <ol>
-<li><b>足りないものを見分ける</b>元データがあるのに索引やPebbleがなければ、作り直しを始めます。途中で止まっても、次の起動で最初からやり直します。</li>
-<li><b>元データを最初から読む</b>重複と削除済みを除きます。</li>
-<li><b>空の索引に登録し直す</b>1,003万件で14分24秒でした。その間も検索画面は開けますが、見つからない投稿があります。</li>
-<li><b>Pebbleも戻す</b>既読ID、削除、リレーごとの進み具合が戻り、続きから取り込みます。</li>
+<li>[[<b>足りないものを見分ける</b>元データがあるのに索引やPebbleがなければ、作り直しを始めます。途中で止まっても、次の起動で最初からやり直します。||<b>See what is missing</b>If there is raw data but no index or no Pebble, rebuilding begins. If it stops partway, it starts over the next time nomi starts.]]</li>
+<li>[[<b>元データを最初から読む</b>重複と削除済みを除きます。||<b>Read the raw data from the beginning</b>Duplicates and deleted notes are left out.]]</li>
+<li>[[<b>空の索引に登録し直す</b>1,003万件で14分24秒でした。その間も検索画面は開けますが、見つからない投稿があります。||<b>Add everything to an empty index</b>This took 14 minutes and 24 seconds for 10.03 million notes. The search page works meanwhile, but some notes are missing.]]</li>
+<li>[[<b>Pebbleも戻す</b>既読ID、削除、リレーごとの進み具合が戻り、続きから取り込みます。||<b>Restore Pebble too</b>The IDs, the deletions and the progress for each relay come back, and collecting continues from there.]]</li>
 </ol></div>
 </div></section>
 
 <section class="band"><div class="in">
-<h2>Quickwitを使う理由: 索引がメモリに載りきらなくても速い</h2>
-<p>Quickwitは、索引をディスクやクラウドのストレージに置いたまま検索できるように作られた、オープンソースの全文検索エンジンです。</p>
+<h2>[[Quickwitを使う理由: 索引がメモリに載りきらなくても速い||Why Quickwit: fast even when the index does not fit in memory]]</h2>
+<p>[[Quickwitは、索引をディスクやクラウドのストレージに置いたまま検索できるように作られた、オープンソースの全文検索エンジンです。||Quickwit is an open-source full-text search engine built to search an index that stays on disk or in cloud storage.]]</p>
 <div class="notes">
-<p><b>少ないメモリで済みます。</b>5,000万件の索引は25.8 GBで、本体のメモリ16 GBより大きくなります。それでも、測ったときにQuickwitが使っていたメモリは約0.5 GBでした。</p>
-<p><b>索引が小さくまとまります。</b>1件あたり約515バイトです。検索結果として返す投稿の本文も、この中に入っています。</p>
-<p><b>集めながら検索できます。</b>小さな索引を書き足し、裏でまとめ直す作りなので、取り込みの間も検索を止めません。</p>
-<p><b>期間での絞り込みが得意です。</b>小さな索引ごとに投稿の時期を覚えていて、関係のないものは読みません。</p>
-<p><b>関連度の順に並べられます。</b>珍しい語を多く含む投稿ほど上に出す、BM25という計算を備えています。</p>
-<p><b>ほかのデータベースが要りません。</b>1つのプログラムだけで動くので、家庭用のサーバーにも載せられます。</p>
+<p>[[<b>少ないメモリで済みます。</b>5,000万件の索引は25.8 GBで、本体のメモリ16 GBより大きくなります。それでも、測ったときにQuickwitが使っていたメモリは約0.5 GBでした。||<b>It needs little memory.</b> The index for 50 million notes is 25.8 GB, larger than the 16 GB of memory in the machine. Even so, Quickwit was using only about 0.5 GB when measured.]]</p>
+<p>[[<b>索引が小さくまとまります。</b>1件あたり約515バイトです。検索結果として返す投稿の本文も、この中に入っています。||<b>The index is compact.</b> It takes about 515 bytes per note, including the text of the notes returned in results.]]</p>
+<p>[[<b>集めながら検索できます。</b>小さな索引を書き足し、裏でまとめ直す作りなので、取り込みの間も検索を止めません。||<b>You can search while it collects.</b> It keeps adding small indexes and merges them in the background, so collecting never stops the search.]]</p>
+<p>[[<b>期間での絞り込みが得意です。</b>小さな索引ごとに投稿の時期を覚えていて、関係のないものは読みません。||<b>It is good at narrowing by time.</b> It remembers the period each small index covers, and skips the ones that do not matter.]]</p>
+<p>[[<b>関連度の順に並べられます。</b>珍しい語を多く含む投稿ほど上に出す、BM25という計算を備えています。||<b>It can rank by relevance.</b> It has BM25, a formula that puts notes with more of the rare terms higher.]]</p>
+<p>[[<b>ほかのデータベースが要りません。</b>1つのプログラムだけで動くので、家庭用のサーバーにも載せられます。||<b>It needs no other database.</b> It runs as a single program, so it fits on a home server.]]</p>
 </div>
-<p class="after">苦手なのは、登録した投稿をすぐに消したり書き換えたりすることです。そのため、消された投稿はまずPebbleの記録で結果から外し、索引からは後でまとめて消しています。</p>
+<p class="after">[[苦手なのは、登録した投稿をすぐに消したり書き換えたりすることです。そのため、消された投稿はまずPebbleの記録で結果から外し、索引からは後でまとめて消しています。||What it is not good at is deleting or changing notes right after they are added. That is why deleted notes are first hidden using the record in Pebble, and removed from the index together later.]]</p>
 </div></section>
 
 <section class="band tint"><div class="in">
-<h2>データは3か所にあり、失ったときの重さが違う</h2>
-<p>1,003万件を入れたときの大きさです。</p>
-<table class="stack"><thead><tr><th>保存先</th><th>大きさ</th><th>場所</th><th>失ったら</th></tr></thead><tbody>
-<tr><td data-l="保存先"><b>元データ</b></td><td data-l="大きさ"><span class="big">3.9 GB</span><div class="bar w78"></div></td><td data-l="場所"><code>data/nomi/raw</code></td><td data-l="失ったら"><b>外付けHDDから戻す。</b>なければリレーから取り直すが、リレーから消えた投稿は戻らない</td></tr>
-<tr><td data-l="保存先"><b>Quickwitの索引</b></td><td data-l="大きさ"><span class="big">5.0 GB</span><div class="bar w100"></div></td><td data-l="場所"><code>data/quickwit</code></td><td data-l="失ったら">起動時に自動で作り直す</td></tr>
-<tr><td data-l="保存先"><b>Pebble</b></td><td data-l="大きさ"><span class="big">1.1 GB</span><div class="bar w22"></div></td><td data-l="場所"><code>data/nomi/kv</code></td><td data-l="失ったら">起動時に自動で戻す</td></tr>
+<h2>[[データは3か所にあり、失ったときの重さが違う||The data lives in three places, and losing each one costs differently]]</h2>
+<p>[[1,003万件を入れたときの大きさです。||Sizes with 10.03 million notes.]]</p>
+<table class="stack"><thead><tr><th>[[保存先||Store]]</th><th>[[大きさ||Size]]</th><th>[[場所||Location]]</th><th>[[失ったら||If lost]]</th></tr></thead><tbody>
+<tr><td data-l="[[保存先||Store]]"><b>[[元データ||Raw data]]</b></td><td data-l="[[大きさ||Size]]"><span class="big">3.9 GB</span><div class="bar w78"></div></td><td data-l="[[場所||Location]]"><code>data/nomi/raw</code></td><td data-l="[[失ったら||If lost]]">[[<b>外付けHDDから戻す。</b>なければリレーから取り直すが、リレーから消えた投稿は戻らない||<b>Restore it from the external drive.</b> Without a backup, collect again from the relays. Notes that are gone from the relays do not come back]]</td></tr>
+<tr><td data-l="[[保存先||Store]]"><b>[[Quickwitの索引||Quickwit index]]</b></td><td data-l="[[大きさ||Size]]"><span class="big">5.0 GB</span><div class="bar w100"></div></td><td data-l="[[場所||Location]]"><code>data/quickwit</code></td><td data-l="[[失ったら||If lost]]">[[起動時に自動で作り直す||Rebuilt automatically at startup]]</td></tr>
+<tr><td data-l="[[保存先||Store]]"><b>Pebble</b></td><td data-l="[[大きさ||Size]]"><span class="big">1.1 GB</span><div class="bar w22"></div></td><td data-l="[[場所||Location]]"><code>data/nomi/kv</code></td><td data-l="[[失ったら||If lost]]">[[起動時に自動で戻す||Restored automatically at startup]]</td></tr>
 </tbody></table>
-<p class="after">Quickwitはこのほかに、索引をまとめ直す作業用として最大10GBを使います。</p>
+<p class="after">[[Quickwitはこのほかに、索引をまとめ直す作業用として最大10GBを使います。||Quickwit uses up to another 10 GB as working space for merging the index.]]</p>
 </div></section>
 
 <section class="band"><div class="in">
-<h2>知っておくこと</h2>
+<h2>[[知っておくこと||Good to know]]</h2>
 <div class="notes">
-<p><b>速さ。</b>Umbrel Homeに約5,000万件を集めた状態で、検索の95%が27 ms以内に終わりました。再起動して間もない1巡目は244 ms以内です。ネットワークの時間は含みません。</p>
-<p><b>大きさ。</b>1件あたり約0.8 KBです。1,000万件で約8 GB、2億件で160 GB前後になる見込みです。上の表は、4コア、メモリ16 GBのクラウドVMで測りました。</p>
-<p><b>検索だけに応えます。</b>投稿の書き込みは受け付けません。設定を変えられるのは運営者だけで、公開用のURLからは変えられません。</p>
-<p><b>集めるのは公開リレーの投稿です。</b>検索結果から外してほしい投稿があるときは、検索画面の下に連絡先が出ていれば、そこへ知らせてください。</p>
-<p><b>nomiは同時に1つだけ動かせます。</b>Pebbleを開けるのが1プロセスだけなので、取り込みと検索の窓口を同じプロセスにまとめています。</p>
-<p><b>誰でも動かせます。</b>Umbrelのコミュニティアプリストアから入れるか、Dockerで動かします。手順は<a href="https://github.com/ocknamo/nomi" target="_blank" rel="noopener noreferrer">GitHubのリポジトリ</a>にあります。</p>
+<p>[[<b>速さ。</b>Umbrel Homeに約5,000万件を集めた状態で、検索の95%が27 ms以内に終わりました。再起動して間もない1巡目は244 ms以内です。ネットワークの時間は含みません。||<b>Speed.</b> With about 50 million notes on an Umbrel Home, 95% of searches finished within 27 ms. On the first pass, soon after a restart, it was within 244 ms. Network time is not included.]]</p>
+<p>[[<b>大きさ。</b>1件あたり約0.8 KBです。1,000万件で約8 GB、2億件で160 GB前後になる見込みです。上の表は、4コア、メモリ16 GBのクラウドVMで測りました。||<b>Size.</b> Each note takes about 0.8 KB. That makes about 8 GB for 10 million notes, and an expected 160 GB or so for 200 million. The table above was measured on a cloud VM with four cores and 16 GB of memory.]]</p>
+<p>[[<b>検索だけに応えます。</b>投稿の書き込みは受け付けません。設定を変えられるのは運営者だけで、公開用のURLからは変えられません。||<b>It only answers searches.</b> Writes are not accepted. Only the operator can change the settings, and not through a public URL.]]</p>
+<p>[[<b>集めるのは公開リレーの投稿です。</b>検索結果から外してほしい投稿があるときは、検索画面の下に連絡先が出ていれば、そこへ知らせてください。||<b>The notes come from public relays.</b> If you want a note removed from the results, use the contact at the bottom of the search page, if one is shown.]]</p>
+<p>[[<b>nomiは同時に1つだけ動かせます。</b>Pebbleを開けるのが1プロセスだけなので、取り込みと検索の窓口を同じプロセスにまとめています。||<b>Only one nomi can run at a time.</b> Only one process can open Pebble, so the collector and the search service share a process.]]</p>
+<p>[[<b>誰でも動かせます。</b>Umbrelのコミュニティアプリストアから入れるか、Dockerで動かします。手順は<a href="https://github.com/ocknamo/nomi" target="_blank" rel="noopener noreferrer">GitHubのリポジトリ</a>にあります。||<b>Anyone can run it.</b> Install it from the Umbrel community app store, or run it with Docker. The steps are in the <a href="https://github.com/ocknamo/nomi/blob/main/README.en.md" target="_blank" rel="noopener noreferrer">GitHub repository</a>.]]</p>
 </div>
 </div></section>
 </main>
-<footer class="in"><p><a href="../">検索に戻る</a></p></footer>
+<footer class="in"><p><a href="../">[[検索に戻る||Back to search]]</a> <a href="?lang=[[en||ja]]" lang="[[en||ja]]">[[English||日本語]]</a></p></footer>
 <script type="module" src="about.js?v={{v}}"></script>
 </body>
 </html>

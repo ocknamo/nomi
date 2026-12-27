@@ -379,7 +379,7 @@ func readRawFile(name string, fn func([]byte) error) error {
 	// 書き込み中に止まると末尾のフレームが切れるため、それだけなら珍しくない。
 	fmt.Fprintf(os.Stderr, "%s: 途中から読めないため、残りを飛ばす: %v\n", name, err)
 	if !errors.Is(err, io.ErrUnexpectedEOF) {
-		warn("raw", "保存した投稿のファイルに壊れた部分があり、読めない投稿がありました。詳しくはログにあります。")
+		warn("raw", "[[保存した投稿のファイルに壊れた部分があり、読めない投稿がありました。詳しくはログにあります。||Part of the stored notes is damaged, and some notes could not be read. See the log for details.]]")
 	}
 	return nil
 }

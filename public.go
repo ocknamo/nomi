@@ -135,7 +135,7 @@ func (s *site) describe(info map[string]any) {
 func checkContact(s string) (string, error) {
 	s = strings.TrimPrefix(strings.TrimSpace(s), "nostr:")
 	if len(s) > 200 || strings.ContainsFunc(s, unicode.IsControl) {
-		return "", errors.New("連絡先は200文字までの1行で書いてください")
+		return "", errors.New("[[連絡先は200文字までの1行で書いてください||The contact must be a single line of up to 200 characters]]")
 	}
 	return s, nil
 }
@@ -157,7 +157,7 @@ func checkHidden(list []string) ([]string, error) {
 		}
 	}
 	if len(out) > maxHidden {
-		return nil, fmt.Errorf("検索結果に出さないものは%d件までです", maxHidden)
+		return nil, fmt.Errorf("[[検索結果に出さないものは%[1]d件までです||You can hide up to %[1]d notes and authors]]", maxHidden)
 	}
 	return out, nil
 }
@@ -194,7 +194,7 @@ func parseHidden(s string) (canonical, id, author string, err error) {
 	case nostr.IsValid32ByteHex(author):
 		canonical, err = nip19.EncodePublicKey(author)
 	default:
-		err = fmt.Errorf("投稿か投稿者として読めません: %.100s", s)
+		err = fmt.Errorf("[[投稿か投稿者として読めません||Not a note or an author]]: %.100s", s)
 	}
 	return canonical, id, author, err
 }

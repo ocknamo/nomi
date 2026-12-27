@@ -13,6 +13,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"regexp"
 	"slices"
 	"strings"
 	"sync"
@@ -910,7 +911,7 @@ func TestLinkPreview(t *testing.T) {
 	for _, host := range []string{`a"><script>`, "a b", "[::1]:7777"} {
 		r := httptest.NewRequest("GET", "/", nil)
 		r.Host = host
-		if got := ogp(r); got != nil {
+		if got := ogp(r); got != "" {
 			t.Errorf("%q: %s", host, got)
 		}
 	}
@@ -1331,4 +1332,114 @@ type searchFunc func(ctx context.Context, from, size int) ([]Hit, error)
 
 func (f searchFunc) Search(ctx context.Context, _ Query, from, size int) ([]Hit, error) {
 	return f(ctx, from, size)
+}
+
+var japanese = regexp.MustCompile(`[\p{Hiragana}\p{Katakana}\p{Han}]+`)
+
+func TestLangOf(t *testing.T) {
+	for _, c := range []struct{ url, cookie, accept, want string }{
+		{"/", "", "", "ja"}, {"/", "", "*", "ja"}, {"/", "", "ja,en-US;q=0.9", "ja"}, {"/", "", "en-US,en;q=0.9,ja;q=0.8", "en"},
+		{"/", "", "fr-FR,fr;q=0.9", "en"}, {"/", "", "fr,ja;q=0.5", "ja"}, {"/", "", ";;;", "ja"},
+		{"/", "en", "ja", "en"}, {"/", "xx", "ja", "ja"}, {"/?lang=ja", "en", "en", "ja"}, {"/?lang=xx", "", "en", "en"},
+	} {
+		r := httptest.NewRequest("GET", c.url, nil)
+		r.Header.Set("Accept-Language", c.accept)
+		if c.cookie != "" {
+			r.AddCookie(&http.Cookie{Name: "lang", Value: c.cookie})
+		}
+		if got := langOf(r); got != c.want {
+			t.Errorf("%+v: %s", c, got)
+		}
+	}
+}
+
+// どの画面も、日本語と英語のどちらかだけで出す。訳し忘れもここで見つける。
+func TestPagesInBothLanguages(t *testing.T) {
+	shared := webStats{Warnings: []string{"[[警告||warning]]"}}
+	h := NewWeb(NewAdapter(&fakeSearch{}, fakeDel{}, nil), func(context.Context) (webStats, error) { return shared, nil }, nil)
+	get := func(path, accept string) (string, http.Header) {
+		r := httptest.NewRequest("GET", path, nil)
+		r.Header.Set("Accept-Language", accept)
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, r)
+		if w.Code != 200 {
+			t.Errorf("%s: %d", path, w.Code)
+		}
+		return w.Body.String(), w.Header()
+	}
+	for _, path := range []string{"/", "/about/", "/settings/"} {
+		ja, head := get(path, "ja")
+		en, _ := get(path, "en")
+		if !strings.Contains(ja, `<html lang="ja">`) || !strings.Contains(en, `<html lang="en">`) || head.Get("Vary") == "" {
+			t.Errorf("%s: the language is not marked", path)
+		}
+		for _, page := range []string{ja, en} {
+			if strings.Contains(page, "[[") || strings.Contains(page, "||") || strings.Contains(page, "]]") || strings.Contains(page, "{{") {
+				t.Errorf("%s: markup is left in the page", path)
+			}
+		}
+		_, body, _ := strings.Cut(en, `twitter:card`) // リンクのプレビューは、URLで選んだときだけ英語にする
+		for _, left := range japanese.FindAllString(body, -1) {
+			if !slices.Contains([]string{"日本語", "東京都", "東京", "京都", "の天気", "から", "へ"}, left) {
+				t.Errorf("%s: not translated: %s", path, left)
+			}
+		}
+	}
+	for accept, want := range map[string]string{"ja": "警告", "en": "warning"} {
+		if body, _ := get("/stats", accept); !strings.Contains(body, `"warnings":["`+want+`"]`) {
+			t.Errorf("%s: %s", accept, body)
+		}
+	}
+	page, head := get("/?lang=en", "ja")
+	for _, want := range []string{`content="nomi - Full-text search for Nostr"`, `/og.png?lang=en"`, `content="http://example.com/?lang=en"`} {
+		if !strings.Contains(page, want) {
+			t.Errorf("/?lang=en: missing %s", want)
+		}
+	}
+	if !strings.HasPrefix(head.Get("Set-Cookie"), "lang=en;") {
+		t.Errorf("cookie = %q", head.Get("Set-Cookie"))
+	}
+	if page, _ := get("/", "en"); !strings.Contains(page, `og:title" content="nomi - Nostrの全文検索"`) {
+		t.Error("the preview depends on who reads it")
+	}
+	a, _ := get("/og.png", "en")
+	b, _ := get("/og.png?lang=en", "ja")
+	if a == b || !strings.HasPrefix(b, "\x89PNG") {
+		t.Error("the English preview image is not served")
+	}
+}
+
+// スクリプトの文と、サーバーが返すエラーも両方の言語を持つ。
+func TestMessagesInBothLanguages(t *testing.T) {
+	comment := regexp.MustCompile(`(^|\s)//.*|/\*.*?\*/`)
+	for _, name := range []string{"web/app.js", "web/settings/settings.js", "web/about/about.js"} {
+		b, err := webFiles.ReadFile(name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for i, line := range strings.Split(string(b), "\n") {
+			if line = comment.ReplaceAllString(line, ""); japanese.MatchString(line) && !strings.Contains(line, "tr(") && !strings.Contains(line, "? tr(") {
+				t.Errorf("%s:%d: not translated: %s", name, i+1, line)
+			}
+		}
+	}
+	many := make([]string, 1001)
+	for i := range many {
+		many[i] = fmt.Sprintf("%064x", i+1)
+	}
+	relays := make([]string, maxRelays+1)
+	for i := range relays {
+		relays[i] = fmt.Sprintf("wss://r%d.example", i)
+	}
+	for _, s := range []settings{{Target: -1}, {Relays: []string{"x"}}, {Relays: relays}, {Contact: strings.Repeat("a", 201)}, {Hidden: many}, {Hidden: []string{"zzz"}}} {
+		_, err := s.check()
+		if err == nil {
+			t.Errorf("%+v was accepted", s)
+			continue
+		}
+		ja, en := inLang(err.Error(), "ja"), inLang(err.Error(), "en")
+		if !japanese.MatchString(ja) || japanese.MatchString(en) || strings.ContainsAny(ja+en, "[]|") || strings.Contains(ja+en, "%!") {
+			t.Errorf("%q / %q", ja, en)
+		}
+	}
 }
