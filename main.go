@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"log"
+	"net"
 	"net/http"
 	"os"
 	"os/signal"
@@ -230,7 +231,7 @@ func ingest(ctx context.Context, data string, idx *Index, serving bool, source f
 	go func() {
 		srcErr <- source(srcCtx, g, func(ctx context.Context) (int64, error) {
 			n, err := rebuild.IfNeeded(ctx)
-			return n, errors.Join(err, g.resumeRenewal(ctx))
+			return n, errors.Join(err, g.resumeRenewal(ctx), kv.unifyRelays())
 		})
 		close(g.in)
 	}()
@@ -263,24 +264,35 @@ func serve(ctx context.Context, data string, idx *Index) error {
 			Handler:           NewWeb(NewAdapter(idx, g.kv, col.site.Load), statsOf(data, idx, col), col),
 			ReadHeaderTimeout: 10 * time.Second,
 		}
+		// ポートがほかで使われていれば、ここで終わる。
+		ln, err := net.Listen("tcp", srv.Addr)
+		if err != nil {
+			return err
+		}
 		ctx, cancel := context.WithCancel(ctx)
 		defer cancel()
 		errc := make(chan error, 1)
 		go func() {
 			log.Printf("NIP-50 relay on ws://%s, search page on http://%s (index %s)", srv.Addr, srv.Addr, idx.ID())
-			errc <- srv.ListenAndServe()
+			errc <- srv.Serve(ln)
 			cancel()
 		}()
+		// 先に待ち受けが止まっていたら、その理由を返す。続く処理は、止められたことしか知らせない。
+		shut := func(err error) error {
+			_ = srv.Close()
+			if serr := <-errc; !errors.Is(serr, http.ErrServerClosed) {
+				return serr
+			}
+			return err
+		}
 		// 作り直しは長くかかるため、その間も画面と検索は使えるようにしておく。
 		restored, err := repair(ctx)
 		if err != nil {
-			_ = srv.Close()
-			return err
+			return shut(err)
 		}
 		st, err := idx.Stats(ctx)
 		if err != nil {
-			_ = srv.Close()
-			return err
+			return shut(err)
 		}
 		var wg sync.WaitGroup
 		wg.Go(func() { keepProgress(ctx, data, g.kv, progressEvery) })
@@ -291,10 +303,6 @@ func serve(ctx context.Context, data string, idx *Index) error {
 		<-ctx.Done()
 		col.Stop()
 		wg.Wait()
-		_ = srv.Close()
-		if err := <-errc; !errors.Is(err, http.ErrServerClosed) {
-			return err
-		}
-		return nil
+		return shut(nil)
 	})
 }

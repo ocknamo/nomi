@@ -6,7 +6,7 @@ storage:
   dataRoot: data
 category: social
 name: nomi
-version: "0.1.14"
+version: "0.1.15"
 tagline: Nostrの投稿を手元で全文検索 / Full-text search for Nostr
 description: >-
   Nostrの通常投稿(kind 1)をリレーから集め、このUmbrelの中だけで全文検索できるようにします。
@@ -35,13 +35,31 @@ description: >-
 
   At first it collects up to one million past notes. You can change the number and the relays on the settings page.
 releaseNotes: >-
-  検索画面に「検索のしかた」を足しました。語の組み合わせ方や、転送された投稿の除き方と選び方を、例から試せます。
+  細かな不具合を直しました。
+
+
+  設定では、検索結果に出さない投稿と投稿者を1,000件まで、連絡先を日本語でも200文字まで保存できるようになりました。URLが / で終わるリレーを足したとき、別の場所につながる不具合も直しました。
+
+
+  外部に公開している場合に、ほかのサイトで動くNostrクライアントがリレーの情報を読めないことがある不具合を直しました。Cloudflareなどで受け付けるメソッドを絞っているなら、OPTIONSも許してください。
+
+
+  つながらないリレーの理由は、英語の画面では英語で出ます。
 
 
   [English]
 
 
-  Added “Search tips” to the search page, with examples you can try: combining words, and leaving out or choosing bridged notes.
+  Small fixes.
+
+
+  In the settings, you can now save up to 1,000 hidden notes and authors, and a contact of up to 200 characters in any language. Adding a relay whose URL ends with / no longer connects to the wrong address.
+
+
+  If you publish nomi, Nostr clients running on other websites can now always read the relay information. If Cloudflare or another service limits the HTTP methods you accept, please allow OPTIONS too.
+
+
+  The reason a relay cannot be reached is now shown in English on the English pages.
 developer: ocknamo
 website: https://github.com/ocknamo/nomi
 dependencies: []

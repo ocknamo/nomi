@@ -87,7 +87,8 @@ function add() {
     say(tr("リレーのURLとして読めません。例: wss://relay.example.com", "That is not a relay URL. Example: wss://relay.example.com"), true);
     return false;
   }
-  const url = u.href.replace(/\/$/, "");
+  // サーバーと同じく、パスが / だけのときに限って外す。
+  const url = u.pathname === "/" ? u.href.replace(/^(wss?:\/\/[^/]+)\//, "$1") : u.href;
   const found = boxes().find((b) => b.value === url);
   if (found) found.checked = true;
   else $("list").append(row(url, true));

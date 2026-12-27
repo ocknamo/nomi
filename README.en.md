@@ -42,7 +42,7 @@ Use your own domain and a Cloudflare account, and publish through a Cloudflare T
 In Nostr clients, register `wss://search.example.com`. Because it is `wss://`, web clients can use it too.
 
 - **Preview in English:** share `https://search.example.com/?lang=en` to get the title and the image in English.
-- **If you restrict paths:** when a WAF only lets certain paths through, also allow `/og.png`, the image shown when someone shares a link.
+- **If you use a WAF:** when it only lets certain paths through, also allow `/og.png`, the image shown when someone shares a link. When it only lets certain methods through, allow `OPTIONS` as well as `GET`: clients running on other websites use it before they read the relay information.
 - **The settings cannot be changed from outside.** On top of the Umbrel login, nomi itself refuses requests that came through Cloudflare. The names of the relays, the target number of notes, and the free disk space are not shown to outside visitors either.
 - **Under load:** at most four searches run at once, and a search that has waited three seconds for its turn is refused. One connection may have ten searches pending. One visitor (one /64 for IPv6) may hold ten connections, run two searches at a time, and make five queries to Quickwit per second.
 - **Images:** off by default, so image URLs are shown as links. If you set `NOMI_IMAGE_OPTIMIZER`, results show images shrunk by [nostr-image-optimizer](https://github.com/ocknamo/nostr-image-optimizer), and only those. Originals are never loaded directly. Images that the optimizer cannot fetch, and GIFs, stay links. The optimizer does see the IP address of the person viewing the images. Unticking “Show images” stops them from loading.

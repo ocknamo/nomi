@@ -69,7 +69,14 @@ func NewAdapter(idx Searcher, del Deletions, info func() *site) *Adapter {
 
 func (a *Adapter) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if !strings.EqualFold(r.Header.Get("Upgrade"), "websocket") {
-		w.Header().Set("Access-Control-Allow-Origin", "*")
+		h := w.Header() // NIP-11は、この3つを送るよう求めている
+		h.Set("Access-Control-Allow-Origin", "*")
+		h.Set("Access-Control-Allow-Headers", "*")
+		h.Set("Access-Control-Allow-Methods", "GET, OPTIONS")
+		if r.Method == http.MethodOptions {
+			w.WriteHeader(http.StatusNoContent)
+			return
+		}
 		if strings.Contains(r.Header.Get("Accept"), "application/nostr+json") {
 			w.Header().Set("Content-Type", "application/nostr+json")
 			info := map[string]any{

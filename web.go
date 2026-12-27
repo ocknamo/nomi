@@ -4,6 +4,7 @@ import (
 	"context"
 	"embed"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"io/fs"
@@ -70,7 +71,9 @@ func NewWeb(relay http.Handler, stats func(context.Context) (webStats, error), c
 	config := http.NewCrossOriginProtection().Handler(configAPI(c, splitConfigHosts(os.Getenv("NOMI_ALLOWED_HOSTS"))))
 	cached := cacheStats(stats, 5*time.Second)
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if strings.EqualFold(r.Header.Get("Upgrade"), "websocket") || strings.Contains(r.Header.Get("Accept"), "application/nostr+json") {
+		// ほかのサイトのクライアントは、NIP-11の情報を読む前にOPTIONSで許可を確かめることがある。設定のほうには許可しない。
+		preflight := r.Method == http.MethodOptions && r.URL.Path == "/"
+		if preflight || strings.EqualFold(r.Header.Get("Upgrade"), "websocket") || strings.Contains(r.Header.Get("Accept"), "application/nostr+json") {
 			relay.ServeHTTP(w, r)
 			return
 		}
@@ -118,9 +121,13 @@ func NewWeb(relay http.Handler, stats func(context.Context) (webStats, error), c
 			st.Public, st.FreeBytes, st.Target, st.Relays = true, 0, 0, []relayState{}
 			st.Warnings, st.Renewing = nil, nil
 		}
-		st.Warnings = slices.Clone(st.Warnings) // 元の値は、ほかの要求と分け合っている
+		// 元の値は、ほかの要求と分け合っている。
+		st.Warnings, st.Relays = slices.Clone(st.Warnings), slices.Clone(st.Relays)
 		for i, text := range st.Warnings {
 			st.Warnings[i] = inLang(text, lang)
+		}
+		for i := range st.Relays {
+			st.Relays[i].Error = inLang(st.Relays[i].Error, lang)
 		}
 		h.Set("Content-Type", "application/json")
 		_ = json.NewEncoder(w).Encode(st)
@@ -168,6 +175,9 @@ func ogp(r *http.Request) string {
 `, title, description, origin+r.URL.Path, origin), chosenLang(r))
 }
 
+// 検索結果に出さないもの(maxHidden件)が、すべてneventのリンクでも収まる大きさ。
+const maxConfigBytes = 1 << 20
+
 // configAPI は設定を返し、書き換える。allowHosts は、手元から届くHostのほかに許すもの。
 func configAPI(c *Collector, allowHosts []string) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -193,7 +203,11 @@ func configAPI(c *Collector, allowHosts []string) http.Handler {
 		case http.MethodGet:
 		case http.MethodPut:
 			var s settings
-			if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 64<<10)).Decode(&s); err != nil {
+			if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, maxConfigBytes)).Decode(&s); err != nil {
+				if _, ok := errors.AsType[*http.MaxBytesError](err); ok {
+					fail("[[内容が大きすぎます。検索結果に出さないものを減らしてください||The request is too large. Please hide fewer notes and authors]]", http.StatusRequestEntityTooLarge)
+					return
+				}
 				fail("[[読み取れない内容です||Could not read the request]]", http.StatusBadRequest)
 				return
 			}

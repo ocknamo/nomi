@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log"
 	"os"
 	"path/filepath"
 	"sort"
@@ -149,6 +150,77 @@ func (k *KV) Ranges() (out []coverage, err error) {
 		out = append(out, c)
 	}
 	return out, it.Error()
+}
+
+// unifyRelays は、URLの書き方が揃っていなかったころの記録を、揃えた書き方に移す。
+// 0.1.14までは、NOMI_RELAYSに書いたURLをそのまま使っていた。
+func (k *KV) unifyRelays() error {
+	if k.readOnly {
+		return nil
+	}
+	ranges, err := k.Ranges()
+	if err != nil {
+		return err
+	}
+	for _, old := range ranges {
+		urls, err := checkRelays([]string{old.relay})
+		if err != nil || urls[0] == old.relay {
+			continue
+		}
+		if err := k.moveRelay(old, urls[0]); err != nil {
+			return err
+		}
+		log.Printf("%s: 取得済みの期間の記録を %s に移した", old.relay, urls[0])
+	}
+	return nil
+}
+
+// moveRelay は、oldの記録をurlのものにする。urlにも記録があれば、重なる期間は合わせ、
+// 離れていれば長いほうを残す。間の抜けを、取得済みとみなさないようにするため。
+func (k *KV) moveRelay(old coverage, url string) error {
+	checked, hasCheck, err := k.Checkpoint('c', old.relay)
+	if err != nil {
+		return err
+	}
+	from, _, err := k.Checkpoint('l', url)
+	if err != nil {
+		return err
+	}
+	to, known, err := k.Checkpoint('h', url)
+	if err != nil {
+		return err
+	}
+	if known {
+		at, ok, err := k.Checkpoint('c', url)
+		if err != nil {
+			return err
+		}
+		switch {
+		case old.to == 0:
+			old.from, old.to, checked, hasCheck = from, to, at, ok
+		case max(old.from, from) <= min(old.to, to):
+			old.from, old.to = min(old.from, from), max(old.to, to)
+			checked, hasCheck = max(checked, at), hasCheck && ok
+		case to-from > old.to-old.from:
+			old.from, old.to, checked, hasCheck = from, to, at, ok
+		}
+	}
+	b := k.db.NewBatch()
+	defer b.Close()
+	key := func(edge byte, url string) []byte { return append([]byte{edge}, url...) }
+	for _, edge := range []byte("lhc") {
+		_ = b.Delete(key(edge, old.relay), nil)
+	}
+	if old.to == 0 { // つないだばかりで、まだ何も取得し終えていない
+		return b.Commit(pebble.Sync)
+	}
+	_ = b.Set(key('l', url), timeValue(old.from), nil)
+	_ = b.Set(key('h', url), timeValue(old.to), nil)
+	_ = b.Delete(key('c', url), nil)
+	if hasCheck { // なければ、次につないだときに抜けを点検する
+		_ = b.Set(key('c', url), timeValue(checked), nil)
+	}
+	return b.Commit(pebble.Sync)
 }
 
 // Commit はイベントの既読と削除、チェックポイントを1つのバッチで記録する。

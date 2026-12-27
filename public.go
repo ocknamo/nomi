@@ -10,6 +10,7 @@ import (
 	"strings"
 	"sync"
 	"unicode"
+	"unicode/utf8"
 
 	"github.com/nbd-wtf/go-nostr"
 	"github.com/nbd-wtf/go-nostr/nip19"
@@ -125,16 +126,25 @@ func (s *site) describe(info map[string]any) {
 		return
 	}
 	info["contact"] = s.contact
-	if _, _, author, err := parseHidden(s.contact); err == nil && author != "" {
-		info["contact"], info["pubkey"] = "nostr:"+s.contact, author
-	} else if strings.Contains(s.contact, "@") && !strings.Contains(s.contact, ":") {
+	link := strings.HasPrefix(s.contact, "https://") || strings.HasPrefix(s.contact, "http://")
+	canonical, _, author, err := parseHidden(s.contact)
+	switch {
+	case link: // リンクは、すでにURIになっている。中の16進は、何を指すかわからない
+		if err == nil && strings.HasPrefix(canonical, "npub1") {
+			info["pubkey"] = author
+		}
+	case err == nil && author != "":
+		if npub, err := nip19.EncodePublicKey(author); err == nil {
+			info["contact"], info["pubkey"] = "nostr:"+npub, author
+		}
+	case strings.Contains(s.contact, "@") && !strings.Contains(s.contact, ":"):
 		info["contact"] = "mailto:" + s.contact
 	}
 }
 
 func checkContact(s string) (string, error) {
 	s = strings.TrimPrefix(strings.TrimSpace(s), "nostr:")
-	if len(s) > 200 || strings.ContainsFunc(s, unicode.IsControl) {
+	if utf8.RuneCountInString(s) > 200 || strings.ContainsFunc(s, unicode.IsControl) {
 		return "", errors.New("[[連絡先は200文字までの1行で書いてください||The contact must be a single line of up to 200 characters]]")
 	}
 	return s, nil

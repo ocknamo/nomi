@@ -36,11 +36,19 @@ type settings struct {
 	HideBridged bool `json:"hide_bridged"` // ほかのSNSから転送された投稿を、検索結果に出さない
 }
 
-// loadSettings は画面で保存した設定を返す。まだ保存していなければfallbackを使う。
+// loadSettings は画面で保存した設定を返す。まだ保存していなければfallback(環境変数)を使う。
 func loadSettings(data string, fallback settings) (settings, error) {
+	initial := func() (settings, error) {
+		urls, err := checkRelays(fallback.Relays)
+		if err != nil {
+			return settings{}, fmt.Errorf("NOMI_RELAYS: %s", inLang(err.Error(), "ja"))
+		}
+		fallback.Relays = urls
+		return fallback, nil
+	}
 	b, err := os.ReadFile(settingsFile(data))
 	if errors.Is(err, fs.ErrNotExist) {
-		return fallback, nil
+		return initial()
 	}
 	if err != nil {
 		return settings{}, err
@@ -54,7 +62,10 @@ func loadSettings(data string, fallback settings) (settings, error) {
 			return settings{}, err
 		}
 		warn("settings", "[[設定のファイルが壊れていたため、最初の設定で動いています。連絡先と、検索結果に出さない投稿の指定も消えています。設定を確かめて、保存し直してください。||The settings file was damaged, so nomi is running with the original settings. The contact and the list of hidden notes are gone too. Please check the settings and save them again.]]")
-		return fallback, nil
+		return initial()
+	}
+	if urls, err := checkRelays(s.Relays); err == nil { // 書き方の揃え方を変えたあとも、同じURLになるようにする
+		s.Relays = urls
 	}
 	return s, nil
 }
@@ -85,6 +96,9 @@ func checkRelays(urls []string) ([]string, error) {
 			return nil, fmt.Errorf("[[リレーのURLとして読めません||Not a relay URL]]: %.200s", s)
 		}
 		u.Host = strings.ToLower(u.Host)
+		if port := u.Port(); (u.Scheme == "wss" && port == "443") || (u.Scheme == "ws" && port == "80") {
+			u.Host = strings.TrimSuffix(u.Host, ":"+port) // 画面で足すと、ブラウザが省く
+		}
 		if u.Path == "/" {
 			u.Path = ""
 		}
