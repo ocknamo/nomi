@@ -6,7 +6,7 @@ storage:
   dataRoot: data
 category: social
 name: nomi
-version: "0.1.10"
+version: "0.1.11"
 tagline: Nostrの投稿を手元で全文検索 / Full-text search for Nostr
 description: >-
   Nostrの通常投稿(kind 1)をリレーから集め、このUmbrelの中だけで全文検索できるようにします。
@@ -24,7 +24,7 @@ description: >-
   [English]
 
 
-  Collects regular Nostr notes (kind 1) from relays and makes them searchable on this Umbrel. The pages are in Japanese only for now.
+  Collects regular Nostr notes (kind 1) from relays and makes them searchable on this Umbrel. The pages are in English or Japanese, following your browser.
 
 
   Open the app to search. In a Nostr client, register ws://umbrel.local:7777 as a search relay (NIP-50).
@@ -35,19 +35,13 @@ description: >-
 
   At first it collects up to one million past notes. You can change the number and the relays on the settings page.
 releaseNotes: >-
-  検索画面では、ほかのSNSから転送された投稿を最初から除くようにしました。「転送を除く」を外すと、これまでどおり出ます。Nostrクライアントからの検索は変わりません。設定画面で、誰の検索でも除くようにもできます。
-
-
-  Cloudflareを通して公開しているときに、更新したあとも古い画面がしばらく残る不具合を直しました。
+  画面が英語にも対応しました。ブラウザの言語に合わせて切り替わり、画面の下のリンクでも選べます。
 
 
   [English]
 
 
-  The search page now leaves out posts bridged from other networks. Untick 転送を除く to see them. Searches from Nostr clients are unchanged unless you turn this on for everyone in the settings.
-
-
-  Fixed old pages lingering for hours after an update when published through Cloudflare.
+  The pages are now available in English. They follow your browser's language, and you can switch with the link at the bottom.
 developer: ocknamo
 website: https://github.com/ocknamo/nomi
 dependencies: []

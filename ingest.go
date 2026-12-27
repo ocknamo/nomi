@@ -194,7 +194,7 @@ func (g *Ingestor) waitForSpace(ctx context.Context) error {
 		if !paused {
 			need, paused = resumeBytes, true
 			log.Printf("ingest: ディスクの空きが%dGBを切ったため、取り込みを止める", pauseBytes>>30)
-			warn("disk", fmt.Sprintf("ディスクの空きが%dGBを切ったため、新着の取り込みを止めています。検索はできます。空きが%dGBまで戻ると、自動で再開します。", pauseBytes>>30, resumeBytes>>30))
+			warn("disk", fmt.Sprintf("[[ディスクの空きが%[1]dGBを切ったため、新着の取り込みを止めています。検索はできます。空きが%[2]dGBまで戻ると、自動で再開します。||Less than %[1]d GB of disk space is free, so nomi has stopped collecting new notes. Searching still works. It resumes by itself once %[2]d GB is free.]]", pauseBytes>>30, resumeBytes>>30))
 		}
 		if err := g.pause(ctx, spaceWait); err != nil {
 			return err
@@ -218,7 +218,7 @@ func (g *Ingestor) persist(ctx context.Context, save func() error) error {
 		}
 		wait := retry.next()
 		log.Printf("ingest: 保存できないため、%v後にやり直す: %v", wait, err)
-		warn("ingest", "投稿を保存できないため、取り込みを止めています。検索はできます。詳しくはログにあります。")
+		warn("ingest", "[[投稿を保存できないため、取り込みを止めています。検索はできます。詳しくはログにあります。||Notes cannot be saved, so nomi has stopped collecting. Searching still works. See the log for details.]]")
 		if err := g.pause(ctx, wait); err != nil {
 			return err
 		}

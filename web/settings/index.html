@@ -1,47 +1,47 @@
 <!DOCTYPE html>
-<html lang="ja">
+<html lang="[[ja||en]]">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>設定 - nomi</title>
+<title>[[設定 - nomi||Settings - nomi]]</title>
 <link rel="icon" href="../icon.svg" type="image/svg+xml">
-<link rel="stylesheet" href="../style.css">
+<link rel="stylesheet" href="../style.css?v={{v}}">
 </head>
 <body>
 <header>
   <div class="in">
     <h1><a href="../">nomi</a></h1>
-    <h2>設定</h2>
+    <h2>[[設定||Settings]]</h2>
   </div>
 </header>
 <main class="in settings">
   <form id="form">
-    <h3><label for="target">過去の投稿を集める件数</label></h3>
+    <h3><label for="target">[[過去の投稿を集める件数||How many past notes to collect]]</label></h3>
     <select id="target" disabled></select>
-    <p class="note">全体でこの件数になるまで遡ります。リレーの負担を抑えるため、休みながらゆっくり集めます。減らしても、集めた投稿は消えません。</p>
-    <h3 id="relays">集めるリレー</h3>
-    <p class="note">選んだリレーに1本ずつ接続します。外しても、集めた投稿は残ります。</p>
+    <p class="note">[[全体でこの件数になるまで遡ります。リレーの負担を抑えるため、休みながらゆっくり集めます。減らしても、集めた投稿は消えません。||nomi goes back in time until it holds this many notes in total. It works slowly, with pauses, to go easy on the relays. Lowering the number does not delete anything.]]</p>
+    <h3 id="relays">[[集めるリレー||Relays to collect from]]</h3>
+    <p class="note">[[選んだリレーに1本ずつ接続します。外しても、集めた投稿は残ります。||nomi keeps one connection to each relay you choose. Notes already collected stay when you remove a relay.]]</p>
     <ul id="list" aria-labelledby="relays"></ul>
-    <label for="url">一覧にないリレーを足す</label>
+    <label for="url">[[一覧にないリレーを足す||Add a relay that is not listed]]</label>
     <div class="add">
       <input id="url" type="text" inputmode="url" placeholder="wss://relay.example.com" autocomplete="off" autocapitalize="off" spellcheck="false">
-      <button id="add" type="button">足す</button>
+      <button id="add" type="button">[[足す||Add]]</button>
     </div>
-    <h3><label for="contact">連絡先</label></h3>
-    <input id="contact" class="field" type="text" placeholder="npub1… またはメールアドレス、URL" autocomplete="off" autocapitalize="off" spellcheck="false">
-    <p class="note">検索画面の下に、誰でも見える形で表示します。投稿を消してほしい人が連絡できるように、公開するなら書いておきます。空にすると表示しません。</p>
-    <h3><label for="hidden">検索結果に出さない投稿と投稿者</label></h3>
+    <h3><label for="contact">[[連絡先||Contact]]</label></h3>
+    <input id="contact" class="field" type="text" placeholder="[[npub1… またはメールアドレス、URL||npub1…, an email address, or a URL]]" autocomplete="off" autocapitalize="off" spellcheck="false">
+    <p class="note">[[検索画面の下に、誰でも見える形で表示します。投稿を消してほしい人が連絡できるように、公開するなら書いておきます。空にすると表示しません。||Shown to everyone at the bottom of the search page. Fill it in if you publish nomi, so that people can ask you to remove a note. Leave it empty to show nothing.]]</p>
+    <h3><label for="hidden">[[検索結果に出さない投稿と投稿者||Notes and authors to hide]]</label></h3>
     <textarea id="hidden" class="field" placeholder="npub1…&#10;https://njump.me/nevent1…" autocomplete="off" autocapitalize="off" spellcheck="false"></textarea>
-    <p class="note">1行に1つ、投稿者(npub)か投稿(note、nevent)を書きます。検索結果の「開く」のリンクも貼れます。手元のデータからは消えません。</p>
-    <h3>ほかのSNSからの転送</h3>
-    <label class="check"><input id="bridged" type="checkbox"> 転送された投稿を、誰の検索結果にも出さない</label>
-    <p class="note">MastodonやBlueskyなどの投稿や、ニュースの配信を自動で転送したものが対象です。転送元の印(NIP-48)がないものは見分けられません。オフのままでも検索画面では最初から除かれ、見る人が「転送を除く」を外すと出ます。Nostrクライアントからの検索には出ます。集めるのは続けるため、いつでも戻せます。</p>
-    <button id="save" disabled>保存する</button>
+    <p class="note">[[1行に1つ、投稿者(npub)か投稿(note、nevent)を書きます。検索結果の「開く」のリンクも貼れます。手元のデータからは消えません。||One per line: an author (npub) or a note (note, nevent). You can also paste the “Open” link from a search result. Nothing is deleted from your stored data.]]</p>
+    <h3>[[ほかのSNSからの転送||Notes bridged from other networks]]</h3>
+    <label class="check"><input id="bridged" type="checkbox"> [[転送された投稿を、誰の検索結果にも出さない||Hide bridged notes from everyone]]</label>
+    <p class="note">[[MastodonやBlueskyなどの投稿や、ニュースの配信を自動で転送したものが対象です。転送元の印(NIP-48)がないものは見分けられません。オフのままでも検索画面では最初から除かれ、見る人が「転送を除く」を外すと出ます。Nostrクライアントからの検索には出ます。集めるのは続けるため、いつでも戻せます。||These are posts from Mastodon, Bluesky and so on, and news feeds, copied to Nostr automatically. Ones without a mark of their origin (NIP-48) cannot be told apart. When this is off, the search page still hides them until the visitor unticks “Hide bridged notes”, and searches from Nostr clients include them. nomi keeps collecting them either way, so you can change this at any time.]]</p>
+    <button id="save" disabled>[[保存する||Save]]</button>
     <p id="status" role="status"></p>
   </form>
-  <p><a href="../">検索に戻る</a></p>
+  <p><a href="../">[[検索に戻る||Back to search]]</a> <a href="?lang=[[en||ja]]" lang="[[en||ja]]">[[English||日本語]]</a></p>
 </main>
-<noscript><p class="in">設定にはJavaScriptが必要です。</p></noscript>
-<script type="module" src="settings.js"></script>
+<noscript><p class="in">[[設定にはJavaScriptが必要です。||The settings require JavaScript.]]</p></noscript>
+<script type="module" src="settings.js?v={{v}}"></script>
 </body>
 </html>

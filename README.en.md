@@ -4,7 +4,7 @@
 
 Full-text search for Nostr kind 1 (regular notes) that runs on a single Umbrel Home. It uses [Quickwit](https://github.com/quickwit-oss/quickwit) 0.9.3 and is served as a [NIP-50](https://github.com/nostr-protocol/nips/blob/master/50.md) search relay. It is currently a proof of concept.
 
-The pages are in Japanese only for now. This document gives the Japanese labels where you need them. The linked files under `eval/` are also in Japanese.
+The linked files under `eval/` are in Japanese.
 
 ```
 Nostr relays ─→ nomi (ingest) ─┬→ raw data: zstd-compressed JSONL ─(reindex)─┐
@@ -21,9 +21,9 @@ Ingestion and the Adapter run in one process, because only one process at a time
 
 This repository doubles as an Umbrel community app store. Add `https://github.com/ocknamo/nomi` under "Community App Stores" in the App Store, then install nomi. It needs umbrelOS 2.1.0 or later, because the app proxy in earlier versions lets differently encoded paths slip past the login that protects the settings.
 
-- Opening the app shows the search page. In a Nostr client, register `ws://umbrel.local:7777` as a search relay. You can copy the URL for the address you are currently using from the page.
+- Opening the app shows the search page. The pages are in English or Japanese, following your browser, and a link at the bottom switches between them. In a Nostr client, register `ws://umbrel.local:7777` as a search relay. You can copy the URL for the address you are currently using from the page.
 - There is no login, because Nostr clients cannot log in to umbrelOS. **Anyone on the same LAN can search.** Writes are not accepted.
-- At first it collects up to one million past notes (about 1 GB). You can change the number and the relays under 取り込みの状態 (collection status) on the page. Only changing the settings requires the umbrelOS login.
+- At first it collects up to one million past notes (about 1 GB). You can change the number and the relays under “Collection status” on the page. Only changing the settings requires the umbrelOS login.
 - To use it outside your LAN by yourself, connect through Tailscale. To open it to everyone, follow the next section.
 
 For backups, choose an external drive under Settings > Backups in umbrelOS. Only the received notes (the raw data) are backed up. The index and Pebble are left out, and are rebuilt from the raw data automatically the first time the app starts after a restore. The page works meanwhile, but some notes will be missing from the results.
@@ -32,18 +32,19 @@ For backups, choose an external drive under Settings > Backups in umbrelOS. Only
 
 Use your own domain and a Cloudflare account, and publish through a Cloudflare Tunnel. You do not need to touch your router, and your home IP address stays hidden.
 
-1. Fill in a contact (連絡先) on the settings page and save. It appears at the bottom of the search page and in the relay information (NIP-11).
+1. Fill in “Contact” on the settings page and save. It appears at the bottom of the search page and in the relay information (NIP-11).
 2. Install "Cloudflare Tunnel" from the Umbrel App Store and register your tunnel token as described in [this guide](https://github.com/Radiokot/umbrel-cloudflared/wiki/How-to-set-up-Cloudflare-Tunnel-on-your-Umbrel).
 3. In the Cloudflare dashboard, add the hostname to publish (for example `search.example.com`) and point it to `http://umbrel.local:7777`.
 4. Check that `https://search.example.com` shows the search page, and that `https://search.example.com/settings/` does not open the settings.
 
 In Nostr clients, register `wss://search.example.com`. Because it is `wss://`, web clients can use it too.
 
+- **Preview in English:** share `https://search.example.com/?lang=en` to get the title and the image in English.
 - **If you restrict paths:** when a WAF only lets certain paths through, also allow `/og.png`, the image shown when someone shares a link.
 - **The settings cannot be changed from outside.** On top of the Umbrel login, nomi itself refuses requests that came through Cloudflare. The names of the relays, the target number of notes, and the free disk space are not shown to outside visitors either.
 - **Under load:** at most four searches run at once, and a search that has waited three seconds for its turn is refused. One connection may have ten searches pending. One visitor (one /64 for IPv6) may hold ten connections, run two searches at a time, and make five queries to Quickwit per second.
-- **Images:** off by default, so image URLs are shown as links. If you set `NOMI_IMAGE_OPTIMIZER`, results show images shrunk by [nostr-image-optimizer](https://github.com/ocknamo/nostr-image-optimizer), and only those. Originals are never loaded directly. Images that the optimizer cannot fetch, and GIFs, stay links. The optimizer does see the IP address of the person viewing the images. Unticking 画像を表示 (show images) stops them from loading.
-- **If someone asks you to remove a note:** put a link to the note, or the author's npub, under 検索結果に出さない投稿と投稿者 (notes and authors to hide) in the settings. This does not delete anything from your stored data.
+- **Images:** off by default, so image URLs are shown as links. If you set `NOMI_IMAGE_OPTIMIZER`, results show images shrunk by [nostr-image-optimizer](https://github.com/ocknamo/nostr-image-optimizer), and only those. Originals are never loaded directly. Images that the optimizer cannot fetch, and GIFs, stay links. The optimizer does see the IP address of the person viewing the images. Unticking “Show images” stops them from loading.
+- **If someone asks you to remove a note:** put a link to the note, or the author's npub, under “Notes and authors to hide” in the settings. This does not delete anything from your stored data.
 - Search terms are not logged, except when a search fails. Cloudflare is in a position to see the traffic.
 
 ## Running it with Docker
@@ -103,7 +104,7 @@ Deletions (kind 5) are not collected when going back. They are heavy on the rela
 - Deleted (NIP-09) and expired (NIP-40) notes are left out.
 - Of notes with the same text, only the oldest is returned. Notes that differ only in a link count as different notes.
 - One search returns at most ten notes per author. There is no such limit when you filter by `authors`.
-- The search page leaves out notes bridged from other networks (NIP-48) unless you untick 転送を除く (leave out bridged notes). From a Nostr client, add `bridged:false` to the search terms to leave them out. A setting leaves them out for everyone.
+- The search page leaves out notes bridged from other networks (NIP-48) unless you untick “Hide bridged notes”. From a Nostr client, add `bridged:false` to the search terms to leave them out. A setting leaves them out for everyone.
 - A REQ without `search`, a filter that combines search with tags, and writes are refused.
 
 ## Choosing the tokenizer (Phase 1)
@@ -133,7 +134,7 @@ With about ten million kind 1 notes, it met the criteria both on an actual Umbre
 ## Not there yet
 
 - Filling gaps with NIP-77. For now it goes back using `REQ`
-- Alerts when something goes wrong. Delays in collection and the free disk space are shown under 取り込みの状態 (collection status) on the search page
+- Alerts when something goes wrong. Delays in collection and the free disk space are shown under “Collection status” on the search page
 - A test with the target of 200 million notes. The largest measured so far is 50 million
 
 ## Development
@@ -150,4 +151,6 @@ To release a new version, raise the version in `ocknamo-nomi/umbrel-app.yml` and
 
 Umbrel offers the update as soon as the change reaches `main`. If the image does not exist by then, apps that update stop and stay down. The image is therefore published when a branch with a new version is pushed. **Merge the pull request only after its GitHub Actions run has succeeded.**
 
-Umbrel can hold these texts in one language only, so `description` and `releaseNotes` carry English below the Japanese. When you change README.md, update this file too.
+Texts on the pages carry both languages, written as `[[日本語||English]]` ([lang.go](lang.go)). In the scripts, write `tr("日本語", "English")`.
+
+Umbrel can hold its texts in one language only, so `description` and `releaseNotes` carry English below the Japanese. When you change README.md, update this file too.

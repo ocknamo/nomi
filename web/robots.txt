@@ -1,6 +1,9 @@
 # 検索結果のページは、開くたびに検索が動くため巡回させない。
 User-agent: *
 Disallow: /*?
+Allow: /*?v=
+Allow: /?lang=en$
+Allow: /about/?lang=en$
 Disallow: /settings
 Disallow: /stats
 

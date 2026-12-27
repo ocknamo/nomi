@@ -1,6 +1,9 @@
 // 検索画面。nomi自身のNIP-50リレーに、同じアドレスのWebSocketで問い合わせる。
 // 投稿は他人が書いたデータなので、必ずtextContentで文字として扱う。
 const $ = (id) => document.getElementById(id);
+// サーバーが <html lang> に入れた言語で、文を選ぶ。
+const EN = document.documentElement.lang === "en";
+const tr = (ja, en) => (EN ? en : ja);
 const FIRST = 30; // 最初に取る件数。投稿の読み出しが応答時間の大半を占めるため、少なく始める
 const LIMIT = 100; // リレー側の上限
 const TIMEOUT = 15000; // サーバー側の上限は、順番待ち3秒と検索10秒
@@ -154,7 +157,7 @@ function pictures(e) {
   }
   const isPicture = (url) => URL.canParse(url) && (/\.(jpe?g|png|webp|avif)$/i.test(new URL(url).pathname) || /^image\/(jpeg|png|webp|avif)$/.test(info.get(url)?.m));
   const urls = new Set((e.content.match(TOKEN) || []).filter((s) => /^https:/i.test(s) && isPicture(s)));
-  return [...urls].slice(0, MAX_PICS).map((url) => ({ url, alt: info.get(url)?.alt || "投稿の画像" }));
+  return [...urls].slice(0, MAX_PICS).map((url) => ({ url, alt: info.get(url)?.alt || tr("投稿の画像", "Image in the note") }));
 }
 
 function gallery(pics) {
@@ -187,8 +190,8 @@ function body(content, terms) {
   return out;
 }
 
-const when = new Intl.DateTimeFormat("ja-JP", { dateStyle: "medium", timeStyle: "short" });
-const day = new Intl.DateTimeFormat("ja-JP", { dateStyle: "medium" });
+const when = new Intl.DateTimeFormat(tr("ja-JP", "en"), { dateStyle: "medium", timeStyle: "short" });
+const day = new Intl.DateTimeFormat(tr("ja-JP", "en"), { dateStyle: "medium" });
 
 function card(e, terms) {
   const name = npub(e.pubkey);
@@ -197,12 +200,12 @@ function card(e, terms) {
   const shown = new Set(pics.map((p) => p.url));
   const content = e.content.split(TOKEN).filter((part) => !shown.has(part)).join("");
   const text = el("div", { className: "text" }, ...body(content.trim().replace(/\n\s*\n\s*\n/g, "\n\n"), terms));
-  const more = el("button", { className: "link", type: "button", textContent: "全文を表示", hidden: true });
+  const more = el("button", { className: "link", type: "button", textContent: tr("全文を表示", "Show all"), hidden: true });
   const item = el("li", {},
     el("div", { className: "meta" },
       el("time", { dateTime: time.toISOString(), textContent: when.format(time) }),
-      el("button", { className: "link", type: "button", textContent: short(name), title: name + "\nこの人の投稿だけにする", onclick: () => go({ ...read(), by: e.pubkey, n: "" }) }),
-      Object.assign(outside("https://njump.me/" + nevent(e), "開く"), { title: "njump.meで開く" })),
+      el("button", { className: "link", type: "button", textContent: short(name), title: name + tr("\nこの人の投稿だけにする", "\nShow only this author"), onclick: () => go({ ...read(), by: e.pubkey, n: "" }) }),
+      Object.assign(outside("https://njump.me/" + nevent(e), tr("開く", "Open")), { title: tr("njump.meで開く", "Open on njump.me") })),
     text, more);
   more.onclick = () => { text.classList.remove("cut"); text.scrollTop = 0; more.hidden = true; };
 
@@ -211,11 +214,11 @@ function card(e, terms) {
   const showPics = () => { if (pics.length) item.append(gallery(pics)); };
   if (warn) {
     text.hidden = true;
-    const show = el("button", { className: "link", type: "button", textContent: "注意書きのある投稿" + (warn[1] ? "(" + warn[1].slice(0, 80) + ")" : "") + "を表示" });
+    const show = el("button", { className: "link", type: "button", textContent: tr("注意書きのある投稿", "Show note with a content warning") + (warn[1] ? " (" + warn[1].slice(0, 80) + ")" : "") + tr("を表示", "") });
     show.onclick = () => { text.hidden = false; show.remove(); clip(item); showPics(); };
     text.before(show);
   } else if (pics.length && e.tags.some((t) => t[0] === "t" && /^nsfw$/i.test(t[1]))) {
-    const show = el("button", { className: "link", type: "button", textContent: "画像を表示(#nsfw が付いています)" });
+    const show = el("button", { className: "link", type: "button", textContent: tr("画像を表示(#nsfw が付いています)", "Show images (tagged #nsfw)") });
     show.onclick = () => { show.remove(); showPics(); };
     item.append(show);
   } else showPics();
@@ -241,11 +244,11 @@ function say(text, error = false) {
 }
 
 function explain(err) {
-  if (/longer than/.test(err.message)) return "検索語が長すぎます。短くしてください。";
-  if (err.message === "timeout") return "時間内に結果が返りませんでした。もう一度お試しください。";
-  if (err.message === "offline") return "nomiに接続できません。起動しているか確認してください。";
-  if (/^rate-limited/.test(err.message)) return "混み合っています。少し待ってから、もう一度お試しください。";
-  return "検索できませんでした。しばらくしてからお試しください。";
+  if (/longer than/.test(err.message)) return tr("検索語が長すぎます。短くしてください。", "The search is too long. Please shorten it.");
+  if (err.message === "timeout") return tr("時間内に結果が返りませんでした。もう一度お試しください。", "The search took too long. Please try again.");
+  if (err.message === "offline") return tr("nomiに接続できません。起動しているか確認してください。", "Cannot connect to nomi. Check that it is running.");
+  if (/^rate-limited/.test(err.message)) return tr("混み合っています。少し待ってから、もう一度お試しください。", "nomi is busy. Please wait a moment and try again.");
+  return tr("検索できませんでした。しばらくしてからお試しください。", "The search failed. Please try again later.");
 }
 
 /* ---- 検索条件(URLに持たせ、戻る操作や共有ができるようにする) ---- */
@@ -293,8 +296,8 @@ async function run() {
   $("from").value = st.from;
   $("to").value = st.to;
   $("by").hidden = !st.by;
-  if (st.by) $("by").textContent = short(npub(st.by)) + " の投稿だけ ×";
-  document.title = st.q ? st.q + " - nomi" : "nomi - Nostrの全文検索";
+  if (st.by) $("by").textContent = tr("", "Only ") + short(npub(st.by)) + tr(" の投稿だけ ×", " ×");
+  document.title = st.q ? st.q + " - nomi" : tr("nomi - Nostrの全文検索", "nomi - Full-text search for Nostr");
   $("help").hidden = !!st.q;
   // トップの件数は更新し続けるため、読み上げは検索結果のときだけにする。
   $("status").setAttribute("aria-live", st.q ? "polite" : "off");
@@ -309,7 +312,7 @@ async function run() {
     return;
   }
   list.classList.add("busy");
-  say("検索しています…");
+  say(tr("検索しています…", "Searching…"));
   // 新しい順は、候補が多いほど意味があるので最初から上限まで取る。
   const limit = st.n || st.s === "new" ? LIMIT : FIRST;
   const nobridged = $("nobridged").checked;
@@ -337,27 +340,31 @@ async function run() {
   results = { events, terms: termsOf(st.q) };
   list.classList.remove("busy");
   draw();
-  if (!events.length) say("見つかりませんでした。" + (st.t || st.by || nobridged ? "期間や投稿者、転送の条件を外すか、" : "") + "語を短くすると見つかることがあります。");
-  else if (events.length < limit) say(events.length + "件");
-  else say("関連度の高い" + limit + "件" + (st.s === "new" ? "を、新しい順に並べています" : "を表示しています") + (limit === LIMIT ? "。続きは期間で絞り込めます。" : ""));
+  if (!events.length) say(st.t || st.by || nobridged
+    ? tr("見つかりませんでした。期間や投稿者、転送の条件を外すか、語を短くすると見つかることがあります。", "No notes found. Try clearing the time, author or bridged filters, or use shorter words.")
+    : tr("見つかりませんでした。語を短くすると見つかることがあります。", "No notes found. Try shorter words."));
+  else if (events.length < limit) say(count(events.length));
+  else say(tr("関連度の高い" + limit + "件" + (st.s === "new" ? "を、新しい順に並べています" : "を表示しています") + (limit === LIMIT ? "。続きは期間で絞り込めます。" : ""),
+    "The " + limit + " most relevant notes" + (st.s === "new" ? ", newest first" : "") + (limit === LIMIT ? ". Narrow the time to see others." : "")));
   $("more").hidden = events.length < limit || limit === LIMIT;
 }
 
-const count = (n) => n.toLocaleString("ja-JP") + "件";
+const number = (n) => n.toLocaleString(tr("ja-JP", "en"));
+const count = (n) => number(n) + tr("件", n === 1 ? " note" : " notes");
 
 // 取得済みの端は30秒ごとに進むため、10分以上古ければ、そのリレーから取れていない。
 function lag(sec) {
   if (sec < 600) return "";
-  return sec < 7200 ? Math.round(sec / 60) + "分" : sec < 172800 ? Math.round(sec / 3600) + "時間" : Math.round(sec / 86400) + "日";
+  return sec < 7200 ? Math.round(sec / 60) + tr("分", " minutes") : sec < 172800 ? Math.round(sec / 3600) + tr("時間", " hours") : Math.round(sec / 86400) + tr("日", " days");
 }
 
 function range(x, now) {
-  if (!x.enabled) return "取り込み対象から外しています";
-  if (x.error) return "つながりません(自動でやり直します)";
-  if (!x.to) return "つないでいます";
+  if (!x.enabled) return tr("取り込み対象から外しています", "Not collecting from this relay");
+  if (x.error) return tr("つながりません(自動でやり直します)", "Cannot connect (will retry)");
+  if (!x.to) return tr("つないでいます", "Connecting");
   const late = lag(now - x.to);
-  return day.format(x.from * 1000) + " 〜 " + day.format(x.to * 1000) + (late ? "(" + late + "前から止まっています)" : "")
-    + (x.checking ? " 抜けがないか点検中: " + day.format(x.checking * 1000) + "まで完了" : "");
+  return day.format(x.from * 1000) + tr(" 〜 ", " – ") + day.format(x.to * 1000) + (late ? tr("(" + late + "前から止まっています)", " (stopped " + late + " ago)") : "")
+    + (x.checking ? tr(" 抜けがないか点検中: " + day.format(x.checking * 1000) + "まで完了", " Checking for gaps: done back to " + day.format(x.checking * 1000)) : "");
 }
 
 // 連絡先は、メール、リンク、npubなら押せるようにする。
@@ -367,7 +374,7 @@ function showContact(text) {
   const href = /^https?:\/\/\S+$/.test(text) ? text
     : /^(npub|nprofile)1[0-9a-z]+$/.test(text) ? "https://njump.me/" + text
     : /^[^\s@:/?]+@[^\s@:/?]+$/.test(text) ? "mailto:" + text : "";
-  $("contact").replaceChildren("投稿を検索結果から外す依頼や、お問い合わせ: ", href ? outside(href, text) : text);
+  $("contact").replaceChildren(tr("投稿を検索結果から外す依頼や、お問い合わせ: ", "To have a note removed from the results, or for questions: "), href ? outside(href, text) : text);
 }
 
 let misses = 0;
@@ -381,22 +388,22 @@ async function loadStats() {
     $("showbridged").hidden = !!s.hides_bridged;
     $("warnings").hidden = !s.warnings;
     $("warnings").replaceChildren(...(s.warnings || []).map((text) => el("li", { textContent: text })));
-    $("version").textContent = s.version === "dev" ? "開発版" : "バージョン " + s.version;
+    $("version").textContent = s.version === "dev" ? tr("開発版", "Development version") : tr("バージョン ", "Version ") + s.version;
     if (read().q) return;
     misses = 0;
-    if (s.rebuilding >= 0) say("保存した投稿から索引を作り直しています(" + count(s.rebuilding) + "まで完了)。終わるまで、見つからない投稿があります。", true);
-    else say(s.notes ? count(s.notes) + "の投稿を検索できます" : "まだ検索できる投稿がありません。取り込みが進むと増えていきます。");
+    if (s.rebuilding >= 0) say(tr("保存した投稿から索引を作り直しています(" + count(s.rebuilding) + "まで完了)。終わるまで、見つからない投稿があります。", "Rebuilding the index from the stored notes (" + count(s.rebuilding) + " done). Some notes are missing until it finishes."), true);
+    else say(s.notes ? tr(count(s.notes) + "の投稿を検索できます", "Search " + count(s.notes)) : tr("まだ検索できる投稿がありません。取り込みが進むと増えていきます。", "There are no notes to search yet. They will appear as nomi collects them."));
     $("range").hidden = !!s.public;
     if (s.public) return; // 公開用のアドレスでは、運営に関わる情報を受け取らない
     $("relays").replaceChildren(...s.relays.map((x) => el("li", {},
       el("span", { textContent: x.url.replace(/^wss?:\/\//, "") }),
       el("span", { textContent: range(x, s.now), title: x.error || "" }))));
-    $("goal").textContent = !s.relays.some((x) => x.enabled) ? "リレーを選んでいないため、集めるのを止めています。"
-      : s.target > s.notes ? "過去の投稿を、" + count(s.target) + "になるまで集めています。" : "新着の投稿を集めています。";
-    $("free").textContent = "ディスクの空き " + Math.floor(s.free_bytes / 1e9).toLocaleString("ja-JP") + " GB";
+    $("goal").textContent = !s.relays.some((x) => x.enabled) ? tr("リレーを選んでいないため、集めるのを止めています。", "No relays are chosen, so nomi is not collecting.")
+      : s.target > s.notes ? tr("過去の投稿を、" + count(s.target) + "になるまで集めています。", "Collecting past notes until there are " + count(s.target) + ".") : tr("新着の投稿を集めています。", "Collecting new notes.");
+    $("free").textContent = tr("ディスクの空き ", "Free disk space: ") + number(Math.floor(s.free_bytes / 1e9)) + " GB";
   } catch {
     // 一時的な失敗で表示がちらつかないよう、続けて失敗したときだけ伝える。
-    if (!read().q && (++misses > 1 || !$("status").textContent)) say("状態を取得できません。起動した直後なら、このまま少しお待ちください。", true);
+    if (!read().q && (++misses > 1 || !$("status").textContent)) say(tr("状態を取得できません。起動した直後なら、このまま少しお待ちください。", "Cannot get the status. If nomi has just started, please wait a moment."), true);
   }
 }
 
@@ -422,8 +429,8 @@ $("copy").onclick = async () => {
       ok = document.execCommand("copy");
     }
   } catch { /* 下で伝える */ }
-  $("copy").textContent = ok ? "コピーしました" : "長押しでコピー";
-  setTimeout(() => { $("copy").textContent = "コピー"; }, 2500);
+  $("copy").textContent = ok ? tr("コピーしました", "Copied") : tr("長押しでコピー", "Press and hold to copy");
+  setTimeout(() => { $("copy").textContent = tr("コピー", "Copy"); }, 2500);
 };
 
 // 画面の好みは、このブラウザに覚えておく。
@@ -439,6 +446,13 @@ function remember(id, initial, changed) {
 $("showpics").hidden = !IMAGES;
 remember("pics", true, draw);
 remember("nobridged", true, () => { if (read().q) run(); });
+
+// 言語を切り替えても、検索条件は残す。
+$("lang").onclick = () => {
+  const p = new URLSearchParams(location.search);
+  p.set("lang", tr("en", "ja"));
+  $("lang").href = "?" + p;
+};
 
 $("form").onsubmit = (ev) => {
   ev.preventDefault();
