@@ -138,7 +138,7 @@ func (c *relayConn) ping(ctx context.Context) error {
 			return err
 		}
 		if !c.busy.Load() && c.received.Load() == before {
-			return fmt.Errorf("%vの間、何も届かない", pongTimeout)
+			return fmt.Errorf("[[%[1]vの間、何も届かない||nothing received for %[1]v]]", pongTimeout)
 		}
 	}
 }
@@ -195,7 +195,7 @@ func (c *relayConn) wait(ctx context.Context, s *subscription) error {
 			idle := time.Since(s.last)
 			c.mu.Unlock()
 			if idle > pageTimeout {
-				return fmt.Errorf("%w: %vの間、応答がない", errRejected, pageTimeout)
+				return fmt.Errorf("%[1]w: [[%[2]vの間、応答がない||no response for %[2]v]]", errRejected, pageTimeout)
 			}
 		}
 	}
@@ -268,7 +268,7 @@ type Relay struct {
 	target int64 // kind 1をこの件数だけ保存するまで遡る。0なら遡らない
 
 	checking atomic.Int64 // 点検中なら、確かめ終えた位置
-	failure  atomic.Value // つながっていない理由(string)。つながっていれば空
+	failure  atomic.Value // つながっていない理由(string。両方の言語を並べて書く)。つながっていれば空
 
 	since    int64  // いまの接続を張った時刻
 	gaps     []span // 取れていない期間。取得が進むたびにtoが縮む
@@ -292,7 +292,7 @@ func (r *Relay) Run(ctx context.Context) {
 		}
 		wait := retry.next()
 		r.failure.Store(err.Error())
-		log.Printf("%s: %v (reconnect in %v)", r.url, err, wait)
+		log.Printf("%s: %s (reconnect in %v)", r.url, inLang(err.Error(), "ja"), wait)
 		if sleep(ctx, wait) != nil {
 			return
 		}
@@ -523,7 +523,7 @@ func (r *Relay) fetch(ctx context.Context, c *relayConn, kinds []int, sp span, l
 		if errors.Is(err, errRejected) {
 			// 張り直すとかえって負荷になるため、つないだまま待ってからやり直す。
 			wait := retry.next()
-			log.Printf("%s: %v (retry in %v from %s)", r.url, err, wait, rfc3339(sp.to))
+			log.Printf("%s: %s (retry in %v from %s)", r.url, inLang(err.Error(), "ja"), wait, rfc3339(sp.to))
 			if err := sleep(ctx, wait); err != nil {
 				return page{}, err
 			}

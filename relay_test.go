@@ -17,6 +17,7 @@ import (
 
 	"github.com/coder/websocket"
 	"github.com/nbd-wtf/go-nostr"
+	"github.com/nbd-wtf/go-nostr/nip19"
 )
 
 // fakeRelay は1回にcap件までしか返さないリレー。REQには1から番号を振り、
@@ -393,6 +394,22 @@ func TestRelaySettings(t *testing.T) {
 			t.Errorf("%s: %d", bad, code)
 		}
 	}
+	// 上限いっぱいの指定は保存でき、大きすぎれば、そう伝える。
+	links := make([]string, maxHidden)
+	for i := range links {
+		link, _ := nip19.EncodeEvent(fmt.Sprintf("%064x", i+1), []string{urls[0], "wss://relay.example.com", "wss://another-relay.example.com"}, fmt.Sprintf("%064x", i+1))
+		links[i] = "https://njump.me/" + link
+	}
+	hide := func(links []string) string {
+		b, _ := json.Marshal(settings{Relays: urls[:1], Target: 1000, Hidden: links})
+		return string(b)
+	}
+	if code, body := put(hide(links), web.URL); code != 200 || len(col.Settings().Hidden) != maxHidden {
+		t.Errorf("%d hidden notes: %d %.200s", maxHidden, code, body)
+	}
+	if code, body := put(hide(slices.Repeat(links, 6)), web.URL); code != 413 || !strings.Contains(body, "大きすぎます") {
+		t.Errorf("a huge request: %d %.200s", code, body)
+	}
 	if got := col.Settings().Relays; !slices.Equal(got, urls[:1]) {
 		t.Errorf("relays = %v", got)
 	}
@@ -428,6 +445,82 @@ func TestRelaySettings(t *testing.T) {
 	}
 	if relays[0].conns != 1 || relays[0].maxOpen != 1 || relays[1].maxOpen != 1 {
 		t.Errorf("connections: %d, at most %d and %d at once", relays[0].conns, relays[0].maxOpen, relays[1].maxOpen)
+	}
+}
+
+// 環境変数のURLも、画面で保存したときと同じ書き方に揃える。
+func TestRelayURLs(t *testing.T) {
+	got, err := checkRelays([]string{"wss://Yabu.me/", "wss://yabu.me:443", " wss://a/inbox/ ", "ws://b:80/?x=1", "wss://c:8443/"})
+	if want := []string{"wss://yabu.me", "wss://a/inbox/", "ws://b?x=1", "wss://c:8443"}; err != nil || !slices.Equal(got, want) {
+		t.Errorf("checkRelays = %q (%v), want %q", got, err, want)
+	}
+	dir := t.TempDir()
+	if s, err := loadSettings(dir, settings{Relays: []string{"wss://yabu.me/"}, Target: 5}); err != nil || !slices.Equal(s.Relays, []string{"wss://yabu.me"}) || s.Target != 5 {
+		t.Errorf("from the environment: %+v (%v)", s, err)
+	}
+	bad := settings{Relays: []string{"yabu.me"}}
+	if _, err := loadSettings(dir, bad); err == nil || !strings.HasPrefix(err.Error(), "NOMI_RELAYS: リレー") {
+		t.Errorf("a bad URL: %v", err)
+	}
+	// 画面で保存してあれば、環境変数は使わない。
+	if err := writeFileAtomic(settingsFile(dir), []byte(`{"relays":["wss://a:443/"],"target":7}`)); err != nil {
+		t.Fatal(err)
+	}
+	if s, err := loadSettings(dir, bad); err != nil || !slices.Equal(s.Relays, []string{"wss://a"}) || s.Target != 7 {
+		t.Errorf("saved: %+v (%v)", s, err)
+	}
+}
+
+// 揃っていない書き方で残っている記録は、取得済みの期間を失わずに移す。
+func TestUnifyRelays(t *testing.T) {
+	const old, url = "wss://a/", "wss://a"
+	type marks struct{ l, h, c int64 } // -1なら、記録がない
+	none := marks{-1, -1, -1}
+	for name, x := range map[string]struct{ old, now, want marks }{
+		"移すだけ":           {marks{100, 900, 0}, none, marks{100, 900, 0}},
+		"点検の途中":          {marks{100, 900, 500}, none, marks{100, 900, 500}},
+		"点検の前":           {marks{100, 900, -1}, none, marks{100, 900, -1}},
+		"重なっていれば合わせる":    {marks{100, 900, 0}, marks{800, 2000, 0}, marks{100, 2000, 0}},
+		"点検していない側に合わせる":  {marks{100, 900, -1}, marks{800, 2000, 0}, marks{100, 2000, -1}},
+		"離れていれば長いほう(古い)": {marks{100, 900, 0}, marks{1000, 1200, 0}, marks{100, 900, 0}},
+		"離れていれば長いほう(新)":  {marks{100, 200, 0}, marks{1000, 2000, 5}, marks{1000, 2000, 5}},
+		"つないだばかり":        {marks{100, -1, 0}, none, none},
+		"古いほうがつないだばかり":   {marks{2000, -1, 0}, marks{100, 900, 0}, marks{100, 900, 0}},
+		"新しいほうがつないだばかり":  {marks{100, 900, 0}, marks{950, -1, 0}, marks{100, 900, 0}},
+	} {
+		kv, err := OpenKV(t.TempDir())
+		if err != nil {
+			t.Fatal(err)
+		}
+		set := func(url string, m marks) {
+			for edge, at := range map[byte]int64{'l': m.l, 'h': m.h, 'c': m.c} {
+				if at >= 0 {
+					_ = kv.Commit(nil, []checkpoint{{edge, url, at}})
+				}
+			}
+		}
+		get := func(url string) marks {
+			var out [3]int64
+			for i, edge := range []byte("lhc") {
+				at, ok, _ := kv.Checkpoint(edge, url)
+				if out[i] = at; !ok {
+					out[i] = -1
+				}
+			}
+			return marks{out[0], out[1], out[2]}
+		}
+		set(old, x.old)
+		set(url, x.now)
+		set("wss://b", marks{1, 2, 0})
+		for range 2 { // 2回目は何もしない
+			if err := kv.unifyRelays(); err != nil {
+				t.Fatal(err)
+			}
+			if got := get(url); got != x.want || get(old) != none || get("wss://b") != (marks{1, 2, 0}) {
+				t.Errorf("%s: %+v, want %+v (old: %+v)", name, got, x.want, get(old))
+			}
+		}
+		kv.Close()
 	}
 }
 

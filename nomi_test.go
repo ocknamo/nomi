@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -543,6 +544,57 @@ func TestWeb(t *testing.T) {
 	ws.CloseNow()
 }
 
+// ほかのサイトで動くクライアントも、リレーの情報を読める。設定には触れさせない。
+func TestCORS(t *testing.T) {
+	h := NewWeb(NewAdapter(&fakeSearch{}, fakeDel{}, nil), func(context.Context) (webStats, error) { return webStats{}, nil }, nil)
+	ask := func(method, path, accept string) *httptest.ResponseRecorder {
+		r := httptest.NewRequest(method, path, nil)
+		r.Header.Set("Origin", "https://client.example")
+		r.Header.Set("Accept", accept)
+		if method == "OPTIONS" {
+			r.Header.Set("Access-Control-Request-Method", "GET")
+			r.Header.Set("Access-Control-Request-Headers", "x-client")
+		}
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, r)
+		return w
+	}
+	names := []string{"Access-Control-Allow-Origin", "Access-Control-Allow-Headers", "Access-Control-Allow-Methods"}
+	for _, w := range []*httptest.ResponseRecorder{ask("OPTIONS", "/", "*/*"), ask("GET", "/", "application/nostr+json")} {
+		for _, name := range names {
+			if w.Header().Get(name) == "" {
+				t.Errorf("%d: %s is missing", w.Code, name)
+			}
+		}
+	}
+	if w := ask("OPTIONS", "/", "*/*"); w.Code != 204 || w.Body.Len() != 0 {
+		t.Errorf("OPTIONS: %d %q", w.Code, w.Body)
+	}
+	for _, w := range []*httptest.ResponseRecorder{ask("OPTIONS", "/settings/config", "*/*"), ask("OPTIONS", "/stats", "*/*"), ask("GET", "/", "text/html"), ask("GET", "/stats", "*/*")} {
+		for _, name := range names {
+			if got := w.Header().Get(name); got != "" {
+				t.Errorf("%s = %q", name, got)
+			}
+		}
+	}
+}
+
+// ポートがほかで使われていれば、理由を返して終わる。
+func TestPortInUse(t *testing.T) {
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ln.Close()
+	qs := httptest.NewServer(&fakeQuickwit{})
+	defer qs.Close()
+	idx, _ := NewIndex(qs.URL, Bigram)
+	t.Setenv("NOMI_LISTEN", ln.Addr().String())
+	if err := serve(t.Context(), t.TempDir(), idx); !errors.Is(err, syscall.EADDRINUSE) {
+		t.Errorf("serve = %v", err)
+	}
+}
+
 func TestHiddenAndContact(t *testing.T) {
 	spam, ok1, ok2, bad := signed(t, keyA, 1, "猫 宣伝"), signed(t, keyB, 1, "猫 1"), signed(t, keyB, 1, "猫 2"), signed(t, keyB, 1, "猫 消してほしい")
 	npub, _ := nip19.EncodePublicKey(spam.PubKey)
@@ -559,6 +611,9 @@ func TestHiddenAndContact(t *testing.T) {
 		if _, err := checkHidden([]string{s}); err == nil {
 			t.Errorf("%s was accepted", s)
 		}
+	}
+	if s, err := checkContact(strings.Repeat("猫", 200)); err != nil || len(s) != 600 { // バイト数ではなく文字数で数える
+		t.Errorf("a contact of 200 characters: %v", err)
 	}
 	if _, err := checkContact("a\nb"); err == nil {
 		t.Error("a two-line contact was accepted")
@@ -591,6 +646,8 @@ func TestHiddenAndContact(t *testing.T) {
 
 	for contact, want := range map[string][2]any{
 		"": {nil, nil}, "a@example.com": {"mailto:a@example.com", nil}, "https://example.com/c": {"https://example.com/c", nil}, npub: {"nostr:" + npub, spam.PubKey},
+		"https://njump.me/" + npub: {"https://njump.me/" + npub, spam.PubKey}, spam.PubKey: {"nostr:" + npub, spam.PubKey}, nprofile: {"nostr:" + npub, spam.PubKey},
+		"https://example.com/" + spam.PubKey: {"https://example.com/" + spam.PubKey, nil}, note: {note, nil}, "猫に聞く": {"猫に聞く", nil},
 	} {
 		m := map[string]any{}
 		newSite(settings{Contact: contact}).describe(m)
@@ -1377,7 +1434,7 @@ func TestLangOf(t *testing.T) {
 
 // どの画面も、日本語と英語のどちらかだけで出す。訳し忘れもここで見つける。
 func TestPagesInBothLanguages(t *testing.T) {
-	shared := webStats{Warnings: []string{"[[警告||warning]]"}}
+	shared := webStats{Warnings: []string{"[[警告||warning]]"}, Relays: []relayState{{Error: "rejected: [[警告||warning]] 1m0s"}}}
 	h := NewWeb(NewAdapter(&fakeSearch{}, fakeDel{}, nil), func(context.Context) (webStats, error) { return shared, nil }, nil)
 	get := func(path, accept string) (string, http.Header) {
 		r := httptest.NewRequest("GET", path, nil)
@@ -1408,7 +1465,7 @@ func TestPagesInBothLanguages(t *testing.T) {
 		}
 	}
 	for accept, want := range map[string]string{"ja": "警告", "en": "warning"} {
-		if body, _ := get("/stats", accept); !strings.Contains(body, `"warnings":["`+want+`"]`) {
+		if body, _ := get("/stats", accept); !strings.Contains(body, `"warnings":["`+want+`"]`) || !strings.Contains(body, `"error":"rejected: `+want+` 1m0s"`) {
 			t.Errorf("%s: %s", accept, body)
 		}
 	}
