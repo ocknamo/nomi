@@ -44,14 +44,19 @@ type clients struct {
 
 type client struct {
 	conns   int
-	limiter *rate.Limiter
+	limiter *rate.Limiter // Quickwitへの問い合わせ
+	slots   chan struct{} // 同時に動かす検索
 }
 
-// join は接続を数え、同じ訪問者の接続すべてで分け合うlimiterを返す。張りすぎならnil。
+func newClient() *client {
+	return &client{limiter: rate.NewLimiter(reqPerSec, reqBurst), slots: make(chan struct{}, slotsPerClient)}
+}
+
+// join は接続を数え、同じ訪問者の接続すべてで分け合うclientを返す。張りすぎならnil。
 // LAN内からの接続は訪問者を見分けられないため、接続ごとに制限する。
-func (c *clients) join(who string) (*rate.Limiter, func()) {
+func (c *clients) join(who string) (*client, func()) {
 	if who == "" {
-		return rate.NewLimiter(reqPerSec, reqBurst), func() {}
+		return newClient(), func() {}
 	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
@@ -68,14 +73,14 @@ func (c *clients) join(who string) (*rate.Limiter, func()) {
 				}
 			}
 		}
-		cl = &client{limiter: rate.NewLimiter(reqPerSec, reqBurst)}
+		cl = newClient()
 		c.seen[who] = cl
 	}
 	if cl.conns >= maxPerClient {
 		return nil, nil
 	}
 	cl.conns++
-	return cl.limiter, func() {
+	return cl, func() {
 		c.mu.Lock()
 		cl.conns--
 		c.mu.Unlock()

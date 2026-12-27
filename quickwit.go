@@ -5,6 +5,7 @@ import (
 	"context"
 	_ "embed"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"log"
@@ -63,7 +64,10 @@ func (x *Index) do(ctx context.Context, method, path, contentType string, body [
 		return nil, err
 	}
 	defer res.Body.Close()
-	b, err := io.ReadAll(res.Body)
+	b, err := io.ReadAll(io.LimitReader(res.Body, maxResponseBytes+1))
+	if err == nil && len(b) > maxResponseBytes {
+		err = errors.New("quickwit: response is too large")
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -130,6 +134,11 @@ type doc struct {
 // Quickwitの既定の上限(10MB)に収める。
 const maxIngestBytes = 8 << 20
 
+const (
+	maxResponseBytes = 64 << 20
+	maxIndexText     = 128 << 10
+)
+
 // Ingest はkind 1を投入する。受理されるまで再試行し、ctxの終了時だけ諦める。
 func (x *Index) Ingest(ctx context.Context, evs []*Event) error {
 	var buf bytes.Buffer
@@ -155,7 +164,14 @@ func (x *Index) Ingest(ctx context.Context, evs []*Event) error {
 
 // indexText は末尾に空白を足す。最後の文字から始まる2-gramも作られ、
 // 1文字の検索を前方一致で引けるようになる。
-func indexText(content string) string { return Normalize(content) + " " }
+func indexText(content string) string {
+	text := Normalize(content)
+	// 正規化で10倍以上に延びる文字がある。索引に入れるのは先頭だけにする。
+	if len(text) > maxIndexText {
+		text = strings.ToValidUTF8(text[:maxIndexText], "")
+	}
+	return text + " "
+}
 
 func (x *Index) post(ctx context.Context, body []byte) error {
 	if len(body) == 0 {

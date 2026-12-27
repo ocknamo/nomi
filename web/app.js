@@ -302,6 +302,8 @@ async function loadStats() {
     if (!r.ok) throw new Error(r.status);
     const s = await r.json();
     showContact(s.contact);
+    $("warnings").hidden = !s.warnings;
+    $("warnings").replaceChildren(...(s.warnings || []).map((text) => el("li", { textContent: text })));
     $("version").textContent = s.version === "dev" ? "開発版" : "バージョン " + s.version;
     if (read().q) return;
     misses = 0;

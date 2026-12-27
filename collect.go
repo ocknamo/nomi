@@ -14,6 +14,7 @@ import (
 	"strings"
 	"sync"
 	"sync/atomic"
+	"time"
 )
 
 // 1リレーにつき接続を1本張るため、選べる数を抑える。
@@ -39,12 +40,19 @@ func loadSettings(data string, fallback settings) (settings, error) {
 	if errors.Is(err, fs.ErrNotExist) {
 		return fallback, nil
 	}
-	var s settings
-	if err == nil {
-		err = json.Unmarshal(b, &s)
-	}
 	if err != nil {
-		return settings{}, fmt.Errorf("%s: %w", settingsFile(data), err)
+		return settings{}, err
+	}
+	var s settings
+	if err := json.Unmarshal(b, &s); err != nil {
+		// 起動できないと画面からも直せないため、壊れたものは別名で残して続ける。
+		broken := fmt.Sprintf("%s.broken-%d", settingsFile(data), time.Now().Unix())
+		log.Printf("settings: 読めないため、最初の設定で起動する(元のファイルは %s): %v", broken, err)
+		if err := os.Rename(settingsFile(data), broken); err != nil {
+			return settings{}, err
+		}
+		warn("settings", "設定のファイルが壊れていたため、最初の設定で動いています。連絡先と、検索結果に出さない投稿の指定も消えています。設定を確かめて、保存し直してください。")
+		return fallback, nil
 	}
 	return s, nil
 }
@@ -151,6 +159,7 @@ func (c *Collector) Save(set settings) error {
 	if set.Target != c.set.Target {
 		keep = nil // 件数は接続の途中で変えられないため、つなぎ直す
 	}
+	unwarn("settings")
 	c.set = set
 	c.site.Store(newSite(set))
 	c.stopExcept(keep)

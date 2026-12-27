@@ -32,6 +32,7 @@ type webStats struct {
 	Relays     []relayState `json:"relays"`
 	Contact    string       `json:"contact,omitempty"`
 	Version    string       `json:"version"`
+	Warnings   []string     `json:"warnings,omitempty"`
 	Public     bool         `json:"public,omitempty"` // 外から見ている。運営に関わる情報は出さない
 }
 
@@ -75,6 +76,7 @@ func NewWeb(relay http.Handler, stats func(context.Context) (webStats, error), c
 		}
 		if public {
 			st.Public, st.FreeBytes, st.Target, st.Relays = true, 0, 0, []relayState{}
+			st.Warnings = nil
 		}
 		h.Set("Content-Type", "application/json")
 		_ = json.NewEncoder(w).Encode(st)
@@ -202,6 +204,7 @@ func statsOf(data string, idx *Index, c *Collector) func(context.Context) (webSt
 		return webStats{
 			Notes: st.Docs, Rebuilding: rebuilt.Load(), FreeBytes: free, Now: time.Now().Unix(),
 			Target: set.Target, Relays: relays, Contact: set.Contact, Version: version,
+			Warnings: currentWarnings(),
 		}, err
 	}
 }

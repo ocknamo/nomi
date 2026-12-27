@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/json"
@@ -400,7 +401,7 @@ func TestSearchFiltersAndRefills(t *testing.T) {
 	a := NewAdapter(&fakeSearch{hits: hits}, fakeDel{del.ID + del.PubKey: true, byOther.ID + b.PubKey: true}, nil)
 
 	contents := func(f *filter) (out []string) {
-		evs, err := a.search(context.Background(), f, time.Now())
+		evs, _, err := a.search(context.Background(), f, time.Now())
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -543,7 +544,7 @@ func TestHiddenAndContact(t *testing.T) {
 	info := &site{}
 	a := NewAdapter(fs, fakeDel{}, func() *site { return info })
 	search := func() (out []string) {
-		evs, err := a.search(context.Background(), &filter{Query: Query{Terms: []string{"猫"}}, limit: 10}, time.Now())
+		evs, _, err := a.search(context.Background(), &filter{Query: Query{Terms: []string{"猫"}}, limit: 10}, time.Now())
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -587,11 +588,10 @@ func (s *slowSearch) Search(ctx context.Context, _ Query, _, _ int) ([]Hit, erro
 
 // 公開したときに、混雑や1人の使いすぎで全体が止まらないようにする。
 func TestPublicLimits(t *testing.T) {
-	wait := searchWait
-	defer func() { searchWait = wait }()
-	searchWait = 250 * time.Millisecond
 	slow := &slowSearch{}
-	srv := httptest.NewServer(NewWeb(NewAdapter(slow, fakeDel{}, nil), func(context.Context) (webStats, error) {
+	a := NewAdapter(slow, fakeDel{}, nil)
+	a.wait = 250 * time.Millisecond
+	srv := httptest.NewServer(NewWeb(a, func(context.Context) (webStats, error) {
 		return webStats{FreeBytes: 9, Target: 5, Contact: "npub1", Relays: []relayState{{progress: progress{URL: "wss://a"}, Error: "dial wss://a"}}}, nil
 	}, nil))
 	defer srv.Close()
@@ -691,5 +691,181 @@ func TestClientsForgotten(t *testing.T) {
 	}
 	if len(c.seen) > 2*maxConns {
 		t.Errorf("remembering %d visitors", len(c.seen))
+	}
+}
+
+// 停電などで壊れたファイルがあっても、起動して、読める分は使う。
+func TestBrokenFiles(t *testing.T) {
+	dir := t.TempDir()
+	fallback := settings{Relays: []string{"wss://a"}, Target: 7}
+	for _, broken := range []string{"", "{", "\x00\x00\x00"} {
+		if err := os.WriteFile(settingsFile(dir), []byte(broken), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		c, err := NewCollector(&Ingestor{}, dir, fallback)
+		if err != nil || c.Settings().Target != 7 {
+			t.Fatalf("%q: %+v (%v)", broken, c, err)
+		}
+		if len(currentWarnings()) != 1 {
+			t.Errorf("%q: warnings = %q", broken, currentWarnings())
+		}
+		if kept, _ := filepath.Glob(settingsFile(dir) + ".broken-*"); len(kept) == 0 {
+			t.Errorf("%q: the broken file was not kept", broken)
+		}
+		if err := c.Save(settings{Relays: []string{}, Target: 9}); err != nil || len(currentWarnings()) != 0 {
+			t.Errorf("%q: after saving: %v, warnings = %q", broken, err, currentWarnings())
+		}
+		if s, err := loadSettings(dir, fallback); err != nil || s.Target != 9 {
+			t.Errorf("%q: saved %+v (%v)", broken, s, err)
+		}
+	}
+
+	frame := func(n int) (*RawWriter, string) {
+		w, err := NewRawWriter(dir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for i := range 3 {
+			if err := w.Append([]*Event{signed(t, keyA, 1, fmt.Sprint(n, "-", i))}); err != nil {
+				t.Fatal(err)
+			}
+		}
+		name := w.f.Name()
+		w.Close()
+		return w, name
+	}
+	_, first := frame(1)
+	frame(2)
+	good, _ := os.ReadFile(first)
+	defer unwarn("raw")
+	for name, c := range map[string]struct {
+		body []byte
+		want int // 傷のないファイルの3件を含む
+	}{
+		"末尾に0が続く":  {append(append([]byte{}, good...), make([]byte, 500)...), 6},
+		"最後が0になった": {append(append([]byte{}, good[:len(good)-100]...), make([]byte, 100)...), 5},
+		"末尾が切れた":   {good[:len(good)-5], 5},
+		"先頭から読めない": {bytes.Repeat([]byte("x"), 300), 3},
+		"空のファイル":   {nil, 3},
+	} {
+		if err := os.WriteFile(first, c.body, 0o644); err != nil {
+			t.Fatal(err)
+		}
+		files, _ := RawFiles(dir)
+		n := 0
+		if err := ReadRaw(files, func([]byte) error { n++; return nil }); err != nil || n != c.want {
+			t.Errorf("%s: read %d lines (%v), want %d", name, n, err, c.want)
+		}
+	}
+	// 受け取る側の失敗は、壊れたファイルと取り違えない。
+	files, _ := RawFiles(dir)
+	stop := errors.New("stop")
+	if err := ReadRaw(files, func([]byte) error { return stop }); !errors.Is(err, stop) {
+		t.Errorf("callback error = %v", err)
+	}
+}
+
+// 後から写した投稿で、元の投稿を隠せないようにする。
+func TestSameText(t *testing.T) {
+	old := signedAt(t, 1700000000, 1, "猫の名言です")
+	copied := signed(t, keyB, 1, "猫の名言です")
+	link1, link2 := signed(t, keyB, 1, "猫の写真 https://a.example/1"), signed(t, keyB, 1, "猫の写真 https://a.example/2")
+	full := make([]*Event, 0, 12)
+	for i := range 10 {
+		full = append(full, signed(t, keyB, 1, fmt.Sprint("猫", i)))
+	}
+	for _, c := range []struct {
+		name  string
+		hits  []*Event
+		limit int
+		del   fakeDel
+		want  []*Event
+	}{
+		{"古いほうを残す", []*Event{copied, old}, 10, nil, []*Event{old}},
+		{"順番が逆でも同じ", []*Event{old, copied}, 10, nil, []*Event{old}},
+		{"件数が埋まった後でも差し替える", []*Event{copied, link1, old}, 2, nil, []*Event{old, link1}},
+		{"元の投稿が削除されていれば、写しを返す", []*Event{copied, old}, 10, fakeDel{old.ID + old.PubKey: true}, []*Event{copied}},
+		{"リンク先だけが違えば、別の投稿", []*Event{link1, link2}, 10, nil, []*Event{link1, link2}},
+		{"差し替えた分は、同じ投稿者の上限に数えない", append(append([]*Event{copied, old}, full...), link1), 20, nil, append([]*Event{old}, full...)},
+	} {
+		a := NewAdapter(&fakeSearch{hits: c.hits}, c.del, nil)
+		got, _, err := a.search(context.Background(), &filter{Query: Query{Terms: []string{"猫"}}, limit: c.limit}, time.Now())
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !slices.EqualFunc(got, c.want, func(a, b *Event) bool { return a.ID == b.ID }) {
+			var texts []string
+			for _, e := range got {
+				texts = append(texts, e.Content)
+			}
+			t.Errorf("%s: got %q", c.name, texts)
+		}
+	}
+}
+
+type countingSearch struct{ calls atomic.Int64 }
+
+func (c *countingSearch) Search(_ context.Context, _ Query, from, size int) ([]Hit, error) {
+	c.calls.Add(1)
+	hits := make([]Hit, size)
+	for i := range hits { // どれも条件に合わず、上限まで取り直させる
+		hits[i] = Hit{ID: fmt.Sprint(from + i), RawEvent: `{"id":"` + strings.Repeat("a", 64) + `","pubkey":"` + strings.Repeat("b", 64) + `","content":"犬"}`}
+	}
+	return hits, nil
+}
+
+// 制限は、メッセージの数ではなく、Quickwitへの問い合わせの数で数える。
+func TestSearchesAreCounted(t *testing.T) {
+	cs := &countingSearch{}
+	srv := httptest.NewServer(NewAdapter(cs, fakeDel{}, nil))
+	defer srv.Close()
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+	ws, _, err := websocket.Dial(ctx, srv.URL, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ws.CloseNow()
+	for i := range 40 {
+		msg := fmt.Sprintf(`["REQ","%d",{"search":"a"},{"search":"b"},{"search":"c"},{"search":"d"},{"search":"e"}]`, i)
+		if err := ws.Write(ctx, websocket.MessageText, []byte(msg)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for { // 時間が切れるまで受け取り続ける
+		if _, _, err := ws.Read(ctx); err != nil {
+			break
+		}
+	}
+	// 最初にまとめて使える分と、3秒間に増える分。最後の検索の取り直しだけは、はみ出す。
+	if n, most := cs.calls.Load(), int64(reqBurst+3*reqPerSec+maxRounds); n > most || n < reqBurst {
+		t.Errorf("%d searches in 3 seconds, want at most %d", n, most)
+	}
+}
+
+// 1人の訪問者が、全部の枠を使えないようにする。
+func TestSlotsPerClient(t *testing.T) {
+	a := NewAdapter(&fakeSearch{}, fakeDel{}, nil)
+	a.wait = 50 * time.Millisecond
+	one, other := newClient(), newClient()
+	var leave []func()
+	for i := range slotsPerClient {
+		l := a.enter(context.Background(), one)
+		if l == nil {
+			t.Fatalf("search %d was refused", i)
+		}
+		leave = append(leave, l)
+	}
+	if a.enter(context.Background(), one) != nil {
+		t.Error("one visitor took more than their share")
+	}
+	if l := a.enter(context.Background(), other); l == nil {
+		t.Error("another visitor was refused")
+	} else {
+		l()
+	}
+	leave[0]()
+	if a.enter(context.Background(), one) == nil {
+		t.Error("a finished search did not free its slot")
 	}
 }

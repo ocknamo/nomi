@@ -208,10 +208,23 @@ func writeFileAtomic(name string, b []byte) error {
 	if err := os.MkdirAll(filepath.Dir(name), 0o755); err != nil {
 		return err
 	}
-	if err := os.WriteFile(name+".tmp", b, 0o644); err != nil {
+	f, err := os.Create(name + ".tmp")
+	if err != nil {
 		return err
 	}
-	return os.Rename(name+".tmp", name)
+	_, err = f.Write(b)
+	// 名前を変える前に書き込みを確定させないと、停電で空のファイルになることがある。
+	if err = errors.Join(err, f.Sync(), f.Close()); err != nil {
+		return err
+	}
+	if err := os.Rename(name+".tmp", name); err != nil {
+		return err
+	}
+	dir, err := os.Open(filepath.Dir(name))
+	if err != nil {
+		return err
+	}
+	return errors.Join(dir.Sync(), dir.Close())
 }
 
 // RawWriter は元データとなるzstd圧縮JSONLへの追記。バッチごとに独立したフレームを書くため、
@@ -298,12 +311,21 @@ func readRawFile(name string, fn func([]byte) error) error {
 		return err
 	}
 	defer dec.Close()
-	err = eachLine(dec, fn)
-	if errors.Is(err, io.ErrUnexpectedEOF) {
-		fmt.Fprintf(os.Stderr, "%s: 末尾のフレームが途中で切れているため読み飛ばす\n", name)
-		return nil
+	var ferr error
+	err = eachLine(dec, func(line []byte) error {
+		ferr = fn(line)
+		return ferr
+	})
+	if err == nil || ferr != nil {
+		return ferr
 	}
-	return err
+	// 停電などで傷ついたファイルが1つあっても、ほかの無事な投稿は使えるようにする。
+	// 書き込み中に止まると末尾のフレームが切れるため、それだけなら珍しくない。
+	fmt.Fprintf(os.Stderr, "%s: 途中から読めないため、残りを飛ばす: %v\n", name, err)
+	if !errors.Is(err, io.ErrUnexpectedEOF) {
+		warn("raw", "保存した投稿のファイルに壊れた部分があり、読めない投稿がありました。詳しくはログにあります。")
+	}
+	return nil
 }
 
 func eachLine(r io.Reader, fn func([]byte) error) error {
