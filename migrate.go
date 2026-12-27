@@ -21,8 +21,12 @@ import (
    古い索引が残っていれば、入れ替えは終わっていない(Index.Locate)。
 */
 
-// renewFloor は、入れ替えの間に残しておくディスクの空き。
-const renewFloor = 5 << 30
+const (
+	// 入れ替えの間も残しておくディスクの空き。
+	renewFloor = 5 << 30
+	// 索引をまとめ直す作業で、一時的に使われる分。1,003万件では、5GBの索引を作るのに13GB減った。
+	renewWork = 10 << 30
+)
 
 // renewed は入れ替えの進み具合(%)。動いていなければ-1。
 var renewed atomic.Int64
@@ -114,7 +118,7 @@ func (g *Ingestor) roomForRenewal(ctx context.Context) error {
 			need = max(need-done.Bytes, 0)
 		}
 	}
-	need += renewFloor
+	need += renewWork + renewFloor
 	free, err := g.free()
 	if err != nil {
 		return err

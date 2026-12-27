@@ -15,7 +15,7 @@ Browser, Nostr clients ←NIP-50→ nomi (Adapter) ←── Quickwit, Pebble
 
 The raw data is the notes stored exactly as they were received. The index can be rebuilt from it.
 
-When an update changes the fields of the index, nomi builds a new index from the raw data while it keeps searching the current one, and then swaps them. Nothing is collected from the relays again. This needs free disk space of about 1.2 times the current index plus 5 GB. If there is not enough, it does not start, and says so on the page.
+When an update changes the fields of the index, nomi builds a new index from the raw data while it keeps searching the current one, and then swaps them. Nothing is collected from the relays again. This needs free disk space of about 1.2 times the current index plus 15 GB. If there is not enough, it does not start, and says so on the page.
 
 Ingestion and the Adapter run in one process, because only one process at a time can open Pebble.
 

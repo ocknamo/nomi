@@ -41,7 +41,7 @@ releaseNotes: >-
   更新すると、保存した投稿から新しい索引を自動で作り、できたら入れ替えます。投稿の件数によっては数時間かかりますが、その間も今までどおり検索できます。リレーからは取り直しません。
 
 
-  入れ替えの間だけ、今の索引の約1.2倍と5GBのディスクの空きが要ります。足りないときは始めずに、画面で知らせます。
+  入れ替えの間だけ、今の索引の約1.2倍と15GBのディスクの空きが要ります。足りないときは始めずに、画面で知らせます。
 
 
   [English]
@@ -53,7 +53,7 @@ releaseNotes: >-
   After the update, nomi builds a new index from the notes you already have and then switches to it. This can take a few hours, depending on the number of notes. Searching works as before meanwhile, and nothing is collected again from the relays.
 
 
-  Until it finishes, this needs free disk space of about 1.2 times the current index plus 5 GB. If there is not enough, it does not start, and says so on the page.
+  Until it finishes, this needs free disk space of about 1.2 times the current index plus 15 GB. If there is not enough, it does not start, and says so on the page.
 developer: ocknamo
 website: https://github.com/ocknamo/nomi
 dependencies: []

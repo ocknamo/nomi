@@ -115,7 +115,8 @@ func eval(ctx context.Context, data string, kv *KV, base, queryFile string, toke
 		if err != nil {
 			return err
 		}
-		if st.Docs != int64(docs) {
+		// 入れ替えた索引には、終わりを待つための目印が1件入っている(Index.settle)。
+		if extra := st.Docs - int64(docs); extra < 0 || extra > 1 {
 			return fmt.Errorf("%sの公開済み件数は%d件で、元データと一致しない(索引の確定を待つか、reindexする)", x.ID(), st.Docs)
 		}
 		ss, lat, err := evalIndex(ctx, x, qs)

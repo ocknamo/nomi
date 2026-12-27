@@ -1645,12 +1645,12 @@ func TestRenewIndex(t *testing.T) {
 	short, stop := context.WithTimeout(ctx, 50*time.Millisecond)
 	g.keepIndexCurrent(short, dir)
 	stop()
-	if w := currentWarnings(); len(w) != 1 || !strings.Contains(inLang(w[0], "en"), "about 5 GB more") || !qw.noIndex || g.renewing() {
+	if w := currentWarnings(); len(w) != 1 || !strings.Contains(inLang(w[0], "en"), "about 15 GB more") || !qw.noIndex || g.renewing() {
 		t.Errorf("no room: warnings = %q", w)
 	}
 
 	// 途中で止まる。2回目の投入から先は断られる。
-	free.Store(renewFloor)
+	free.Store(renewWork + renewFloor)
 	qw.posts, qw.refuse = 0, func(n int) bool { return n == 2 }
 	if err := g.renewIndex(ctx, dir); err == nil {
 		t.Fatal("the renewal went on past a failure")
