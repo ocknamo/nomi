@@ -1,15 +1,18 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"embed"
 	"encoding/json"
+	"fmt"
 	"io/fs"
 	"log"
 	"net"
 	"net/http"
 	"os"
 	"path"
+	"regexp"
 	"slices"
 	"strings"
 	"sync"
@@ -41,6 +44,10 @@ type webStats struct {
 func NewWeb(relay http.Handler, stats func(context.Context) (webStats, error), c *Collector) http.Handler {
 	files, _ := fs.Sub(webFiles, "web")
 	static := http.FileServerFS(files)
+	pages := map[string][]byte{}
+	for _, dir := range []string{"/", "/about/"} {
+		pages[dir], _ = fs.ReadFile(files, strings.TrimPrefix(dir+"index.html", "/"))
+	}
 	config := http.NewCrossOriginProtection().Handler(configAPI(c, splitConfigHosts(os.Getenv("NOMI_ALLOWED_HOSTS"))))
 	cached := cacheStats(stats, 5*time.Second)
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -65,7 +72,13 @@ func NewWeb(relay http.Handler, stats func(context.Context) (webStats, error), c
 			config.ServeHTTP(w, r)
 			return
 		default:
-			static.ServeHTTP(w, r)
+			page, ok := pages[r.URL.Path]
+			if !ok {
+				static.ServeHTTP(w, r)
+				return
+			}
+			h.Set("Content-Type", "text/html; charset=utf-8")
+			_, _ = w.Write(bytes.Replace(page, []byte("{{ogp}}"), ogp(r), 1))
 			return
 		}
 		st, err := cached(r.Context())
@@ -81,6 +94,35 @@ func NewWeb(relay http.Handler, stats func(context.Context) (webStats, error), c
 		h.Set("Content-Type", "application/json")
 		_ = json.NewEncoder(w).Encode(st)
 	})
+}
+
+var hostRe = regexp.MustCompile(`^[a-z0-9.-]+(:[0-9]+)?$`)
+
+// ogp は、リンクを貼られたときに出る見出しと画像を返す。画像は絶対URLで書く必要があり、
+// nomiは自分の公開アドレスを知らないため、開かれたアドレスから組み立てる。
+func ogp(r *http.Request) []byte {
+	host := strings.ToLower(r.Host)
+	if !hostRe.MatchString(host) {
+		return nil
+	}
+	origin := "http://" + host
+	if r.TLS != nil || visitor(r) != "" || r.Header.Get("X-Forwarded-Proto") == "https" {
+		origin = "https://" + host
+	}
+	title, description := "nomi - Nostrの全文検索", "Nostrの投稿を全文検索できます。日本語は1文字から探せます。"
+	if r.URL.Path == "/about/" {
+		title, description = "nomiのしくみ", "Nostrの投稿を集めて全文検索できるようにする、nomiの構成と動き。"
+	}
+	return fmt.Appendf(nil, `<meta property="og:type" content="website">
+<meta property="og:site_name" content="nomi">
+<meta property="og:title" content="%s">
+<meta property="og:description" content="%s">
+<meta property="og:url" content="%s">
+<meta property="og:image" content="%s/og.png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta name="twitter:card" content="summary_large_image">
+`, title, description, origin+r.URL.Path, origin)
 }
 
 // configAPI は設定を返し、書き換える。allowHosts は、手元から届くHostのほかに許すもの。

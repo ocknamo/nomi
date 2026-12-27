@@ -204,10 +204,18 @@ function explain(err) {
 function read() {
   const p = new URLSearchParams(location.search);
   const by = p.get("by") || "";
-  return { q: (p.get("q") || "").trim(), t: p.get("t") || "", s: p.get("s") || "", n: p.get("n") === "all" ? "all" : "", by: /^[0-9a-f]{64}$/.test(by) ? by : "" };
+  const date = (k) => (/^\d{4}-\d\d-\d\d$/.test(p.get(k)) ? p.get(k) : "");
+  return { q: (p.get("q") || "").trim(), t: p.get("t") || "", from: date("from"), to: date("to"), s: p.get("s") || "", n: p.get("n") === "all" ? "all" : "", by: /^[0-9a-f]{64}$/.test(by) ? by : "" };
+}
+
+// 日付は、見ている人の時間帯の0時から翌日の0時までとして扱う。
+function midnight(date, days = 0) {
+  const [y, m, d] = date.split("-").map(Number);
+  return Math.floor(new Date(y, m - 1, d + days).getTime() / 1000);
 }
 
 function go(state) {
+  if (state.t !== "dates") state = { ...state, from: "", to: "" };
   const p = new URLSearchParams(Object.entries(state).filter(([, v]) => v));
   history.pushState(null, "", p.size ? "?" + p : "./");
   run();
@@ -223,9 +231,12 @@ async function run() {
   $("s").value = st.s;
   // 一覧にない値がURLに書かれていたら、既定に戻す。
   for (const k of ["t", "s"]) if ($(k).selectedIndex < 0) $(k).value = st[k] = "";
+  $("dates").hidden = st.t !== "dates";
+  $("from").value = st.from;
+  $("to").value = st.to;
   $("by").hidden = !st.by;
   if (st.by) $("by").textContent = short(npub(st.by)) + " の投稿だけ ×";
-  document.title = st.q ? st.q + " - nomi" : "nomi";
+  document.title = st.q ? st.q + " - nomi" : "nomi - Nostrの全文検索";
   $("help").hidden = !!st.q;
   // トップの件数は更新し続けるため、読み上げは検索結果のときだけにする。
   $("status").setAttribute("aria-live", st.q ? "polite" : "off");
@@ -244,7 +255,12 @@ async function run() {
   const limit = st.n || st.s === "new" ? LIMIT : FIRST;
   const filter = { kinds: [1], search: st.q, limit };
   if (st.by) filter.authors = [st.by];
-  if (st.t) filter.since = Math.floor(Date.now() / 1000) - st.t * 86400;
+  if (st.t === "dates") {
+    // 逆に選ばれていたら入れ替える。
+    const [from, to] = st.from && st.to && st.from > st.to ? [st.to, st.from] : [st.from, st.to];
+    if (from) filter.since = midnight(from);
+    if (to) filter.until = midnight(to, 1) - 1;
+  } else if (st.t) filter.since = Math.floor(Date.now() / 1000) - st.t * 86400;
   let events;
   try {
     events = await request(filter);
@@ -353,7 +369,10 @@ $("form").onsubmit = (ev) => {
   go({ ...read(), q: $("q").value.trim(), n: "" });
 };
 $("more").onclick = () => go({ ...read(), n: "all" });
-for (const id of ["t", "s"]) $(id).onchange = () => go({ ...read(), q: $("q").value.trim(), [id]: $(id).value });
+for (const id of ["t", "s", "from", "to"]) $(id).onchange = () => {
+  go({ ...read(), q: $("q").value.trim(), t: $("t").value, [id]: $(id).value });
+  if (id === "t" && $("t").value === "dates") $("from").focus();
+};
 $("by").onclick = () => go({ ...read(), by: "" });
 addEventListener("popstate", run);
 run();
