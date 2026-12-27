@@ -6,7 +6,7 @@ storage:
   dataRoot: data
 category: social
 name: nomi
-version: "0.1.15"
+version: "0.1.16"
 tagline: Nostrの投稿を手元で全文検索 / Full-text search for Nostr
 description: >-
   Nostrの通常投稿(kind 1)をリレーから集め、このUmbrelの中だけで全文検索できるようにします。
@@ -35,38 +35,32 @@ description: >-
 
   At first it collects up to one million past notes. You can change the number and the relays on the settings page.
 releaseNotes: >-
-  細かな不具合を直しました。
+  アイコンを新しくしました。
 
 
-  設定では、検索結果に出さない投稿と投稿者を1,000件まで、連絡先を日本語でも200文字まで保存できるようになりました。URLが / で終わるリレーを足したとき、別の場所につながる不具合も直しました。
+  使っているライブラリのライセンス文を、アプリの中に入れました。nomi自体は、MITライセンスで公開しています。
 
 
-  外部に公開している場合に、ほかのサイトで動くNostrクライアントがリレーの情報を読めないことがある不具合を直しました。Cloudflareなどで受け付けるメソッドを絞っているなら、OPTIONSも許してください。
-
-
-  つながらないリレーの理由は、英語の画面では英語で出ます。
+  検索や設定の使い方は変わりません。
 
 
   [English]
 
 
-  Small fixes.
+  nomi has a new icon.
 
 
-  In the settings, you can now save up to 1,000 hidden notes and authors, and a contact of up to 200 characters in any language. Adding a relay whose URL ends with / no longer connects to the wrong address.
+  The app now includes the license texts of the libraries it uses. nomi itself is released under the MIT license.
 
 
-  If you publish nomi, Nostr clients running on other websites can now always read the relay information. If Cloudflare or another service limits the HTTP methods you accept, please allow OPTIONS too.
-
-
-  The reason a relay cannot be reached is now shown in English on the English pages.
+  Searching and the settings work as before.
 developer: ocknamo
 website: https://github.com/ocknamo/nomi
 dependencies: []
 repo: https://github.com/ocknamo/nomi
 support: https://github.com/ocknamo/nomi/issues
 port: 7777
-icon: https://raw.githubusercontent.com/ocknamo/nomi/main/web/icon.svg
+icon: https://raw.githubusercontent.com/ocknamo/nomi/main/assets/icon.svg # Umbrelが角を丸めるため、四角のまま
 gallery: []
 path: ""
 defaultUsername: ""
