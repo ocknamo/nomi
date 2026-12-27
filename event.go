@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"strconv"
+	"strings"
 	"time"
 	"unicode/utf8"
 
@@ -109,12 +110,21 @@ func (e *Event) DeletedIDs() []string {
 	return ids
 }
 
-// Bridged は、ほかのSNSやサイトから転送された投稿かを返す(NIP-48)。
-func (e *Event) Bridged() bool {
+// protocolNostr は、転送ではなく、Nostrに直接投稿されたことを表す。
+const protocolNostr = "nostr"
+
+// Protocol は、転送された投稿なら元のプロトコル(NIP-48。"activitypub" など)を返す。
+func (e *Event) Protocol() string {
 	for _, t := range e.Tags {
 		if len(t) > 0 && t[0] == "proxy" {
-			return true
+			if len(t) > 2 {
+				return strings.ToLower(t[2])
+			}
+			return ""
 		}
 	}
-	return false
+	return protocolNostr
 }
+
+// Bridged は、ほかのSNSやサイトから転送された投稿かを返す。
+func (e *Event) Bridged() bool { return e.Protocol() != protocolNostr }

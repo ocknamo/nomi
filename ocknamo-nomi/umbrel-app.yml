@@ -6,7 +6,7 @@ storage:
   dataRoot: data
 category: social
 name: nomi
-version: "0.1.12"
+version: "0.1.13"
 tagline: Nostrの投稿を手元で全文検索 / Full-text search for Nostr
 description: >-
   Nostrの通常投稿(kind 1)をリレーから集め、このUmbrelの中だけで全文検索できるようにします。
@@ -35,25 +35,19 @@ description: >-
 
   At first it collects up to one million past notes. You can change the number and the relays on the settings page.
 releaseNotes: >-
-  転送された投稿が多い言葉でも、検索結果が十分に出るようになりました。時報のようなくり返しの投稿は、ほかの投稿で足りないときだけ出します。
+  検索語に protocol:nostr を足すと、ほかのSNSから転送された投稿を除けるようになりました。protocol:activitypub のように書くと、その転送だけを探せます。Dittoのリレーと同じ書き方なので、Nostrクライアントからも使えます。
 
 
-  更新すると、保存した投稿から新しい索引を自動で作り、できたら入れ替えます。投稿の件数によっては数時間かかりますが、その間も今までどおり検索できます。リレーからは取り直しません。
-
-
-  入れ替えの間だけ、今の索引の約1.2倍と15GBのディスクの空きが要ります。足りないときは始めずに、画面で知らせます。
+  0.1.12での索引の入れ替えが途中でも、更新すると続きから進みます。
 
 
   [English]
 
 
-  Searches for words that appear mostly in bridged notes now return enough results. Repeated notes, such as time signals, appear only when there are not enough other notes.
+  Add protocol:nostr to a search to leave out notes bridged from other networks, or write something like protocol:activitypub to find only those. The syntax is the same as on the Ditto relay, so it works from Nostr clients too.
 
 
-  After the update, nomi builds a new index from the notes you already have and then switches to it. This can take a few hours, depending on the number of notes. Searching works as before meanwhile, and nothing is collected again from the relays.
-
-
-  Until it finishes, this needs free disk space of about 1.2 times the current index plus 15 GB. If there is not enough, it does not start, and says so on the page.
+  If the index renewal from 0.1.12 is still running, it continues where it left off after the update.
 developer: ocknamo
 website: https://github.com/ocknamo/nomi
 dependencies: []

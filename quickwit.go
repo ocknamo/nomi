@@ -289,7 +289,7 @@ type Query struct {
 	Until   *int64
 
 	NotAuthors []string
-	Flags      []string // どれかの印があるものだけ
+	Flags      []string // すべての印があるものだけ
 	NotFlags   []string // どの印もないものだけ
 }
 
@@ -369,8 +369,10 @@ func (x *Index) search(ctx context.Context, q Query, from, size int, include str
 	if version >= 2 && len(q.NotFlags) > 0 {
 		not = append(not, map[string]any{"terms": map[string]any{"flags": q.NotFlags}})
 	}
-	if version >= 2 && len(q.Flags) > 0 {
-		filter = append(filter, map[string]any{"terms": map[string]any{"flags": q.Flags}})
+	for _, f := range q.Flags {
+		if version >= 2 {
+			filter = append(filter, map[string]any{"terms": map[string]any{"flags": []string{f}}})
+		}
 	}
 	match := map[string]any{"must": must, "filter": filter, "must_not": not}
 	sort := []any{}

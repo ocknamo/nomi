@@ -1293,7 +1293,7 @@ func TestHideBridged(t *testing.T) {
 		search   string
 		operator bool
 		hide     bool
-	}{{"猫", false, false}, {"猫", true, true}, {"猫 bridged:false", false, true}, {"猫 bridged:true", false, false}} {
+	}{{"猫", false, false}, {"猫", true, true}, {"猫 bridged:false", false, true}, {"猫 bridged:true", false, false}, {"猫 protocol:nostr", false, true}, {"猫 protocol:nostr protocol:activitypub", false, false}} {
 		hide := c.hide
 		a := NewAdapter(&fakeSearch{hits: hits}, fakeDel{}, func() *site { return newSite(settings{HideBridged: c.operator}) })
 		f, err := parseFilter(fmt.Appendf(nil, `{"search":%q,"limit":10}`, c.search))
@@ -1525,7 +1525,8 @@ func (s *flagSearch) Search(_ context.Context, q Query, from, size int) (hits []
 		return slices.ContainsFunc(flags, func(f string) bool { return slices.Contains(d.Flags, f) })
 	}
 	for _, d := range s.docs {
-		if (len(q.Flags) == 0 || has(d, q.Flags)) && !has(d, q.NotFlags) {
+		all := !slices.ContainsFunc(q.Flags, func(f string) bool { return !slices.Contains(d.Flags, f) })
+		if all && !has(d, q.NotFlags) {
 			hits = append(hits, Hit{ID: d.ID, RawEvent: d.RawEvent})
 		}
 	}
@@ -1723,5 +1724,56 @@ func TestRenewKeepsTheBetterIndex(t *testing.T) {
 	g.keepIndexCurrent(context.Background(), dir)
 	if !idx.outdated() || !qw.hasOld || !qw.noIndex || g.renewing() || len(currentWarnings()) != 1 {
 		t.Errorf("using %s, new index left = %v, warnings = %q", idx.ID(), !qw.noIndex, currentWarnings())
+	}
+}
+
+// protocol: で、転送元のプロトコルを選べる。
+func TestProtocol(t *testing.T) {
+	s := &flagSearch{}
+	var ids []string
+	add := func(text, protocol string, flags ...string) {
+		tags := nostr.Tags{}
+		if protocol != "" {
+			tags = append(tags, nostr.Tag{"proxy", "https://example.com/", protocol})
+			flags = append(flags, flagBridged)
+		}
+		e := signed(t, keyA, 1, text, tags...)
+		s.docs = append(s.docs, doc{ID: e.ID, RawEvent: string(e.Raw), Flags: flags})
+		ids = append(ids, e.ID)
+	}
+	add("猫0", "")
+	add("猫1", "activitypub")
+	add("猫2", "atproto")
+	add("猫3", "ActivityPub", flagRepeat)
+	add("猫4", "", flagRepeat)
+	for search, want := range map[string][]int{
+		"猫":                                    {0, 1, 2, 3, 4},
+		"猫 protocol:nostr":                     {0, 4},
+		"猫 protocol:activitypub":               {1, 3},
+		"protocol:ActivityPub 猫":               {1, 3},
+		"猫 protocol:atproto protocol:nostr":    {0, 2, 4},
+		"猫 protocol:rss":                       nil,
+		"猫 protocol:activitypub bridged:false": nil,
+	} {
+		f, err := parseFilter(fmt.Appendf(nil, `{"search":%q,"limit":20}`, search))
+		if err != nil {
+			t.Fatal(err)
+		}
+		got, _, err := NewAdapter(s, fakeDel{}, nil).search(context.Background(), f, time.Now())
+		if err != nil {
+			t.Fatal(err)
+		}
+		var at []int
+		for _, e := range got {
+			at = append(at, slices.Index(ids, e.ID))
+		}
+		if !slices.Equal(at, want) {
+			t.Errorf("%s: %v, want %v (terms %q)", search, at, want, f.Terms)
+		}
+	}
+	// 運営者が除いているなら、選んでも出ない。
+	f, _ := parseFilter([]byte(`{"search":"猫 protocol:activitypub"}`))
+	if got, _, _ := NewAdapter(s, fakeDel{}, func() *site { return newSite(settings{HideBridged: true}) }).search(context.Background(), f, time.Now()); len(got) != 0 {
+		t.Errorf("%d notes in spite of the setting", len(got))
 	}
 }
