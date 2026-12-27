@@ -17,6 +17,7 @@ import (
 	"strings"
 	"sync"
 	"sync/atomic"
+	"syscall"
 	"testing"
 	"time"
 
@@ -1152,6 +1153,9 @@ func TestDiskFull(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer kv.Close()
+	if _, err := OpenKV(dir); err == nil || !strings.Contains(err.Error(), "別のnomi") {
+		t.Errorf("opened twice: %v", err)
+	}
 	if ok, err := kv.Seen(signed(t, keyA, 1, "x").ID); ok || err != nil {
 		t.Errorf("read only: %v (%v)", ok, err)
 	}
@@ -1211,4 +1215,14 @@ func TestIngestIsRetried(t *testing.T) {
 			t.Errorf("%d lines in the raw files, want 1", lines)
 		}
 	}
+}
+
+// Pebbleが落ちるのに使う経路でも、満杯だったことがわかる。
+func TestFatalKeepsTheCause(t *testing.T) {
+	defer func() {
+		if err := openError(recover().(error)); !errors.Is(err, syscall.ENOSPC) || !strings.Contains(err.Error(), "空きがない") {
+			t.Errorf("got %v", err)
+		}
+	}()
+	quietLogger{}.Fatalf("%s", fmt.Errorf("MANIFEST: %w", syscall.ENOSPC))
 }

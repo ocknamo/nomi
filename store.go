@@ -40,7 +40,16 @@ func OpenKV(dir string) (*KV, error) { return openKV(dir, false) }
 // OpenKVReadOnly は、ディスクに空きがなくても開ける。検索に必要な、削除の記録だけは読めるようにする。
 func OpenKVReadOnly(dir string) (*KV, error) { return openKV(dir, true) }
 
-func openKV(dir string, readOnly bool) (*KV, error) {
+func openKV(dir string, readOnly bool) (kv *KV, err error) {
+	defer func() { // Pebbleは、開く途中で書き込めないと、エラーを返さずにFatalfを呼ぶ
+		if r := recover(); r != nil {
+			fatal, ok := r.(*fatalError)
+			if !ok {
+				panic(r)
+			}
+			kv, err = nil, openError(fatal)
+		}
+	}()
 	// 照合の大半は未読のIDなので、ブルームフィルタでディスクを読まずに済ませる。
 	// 既定のキャッシュ(8MB)ではフィルタ自体が載りきらず、照合のたびに読み直してしまう。
 	cache := pebble.NewCache(kvCacheBytes)
@@ -50,15 +59,20 @@ func openKV(dir string, readOnly bool) (*KV, error) {
 		opts.Levels[i].FilterPolicy = bloom.FilterPolicy(10)
 	}
 	db, err := pebble.Open(filepath.Join(dir, "kv"), opts)
-	switch {
-	case err == nil:
-		return &KV{db, readOnly}, nil
-	case errors.Is(err, syscall.ENOSPC):
-		return nil, fmt.Errorf("open kv (ディスクに空きがない): %w", err)
-	case errors.Is(err, syscall.EAGAIN), errors.Is(err, syscall.EACCES), strings.Contains(err.Error(), "lock held"):
-		return nil, fmt.Errorf("open kv (別のnomiが起動中でないか確認): %w", err)
+	if err != nil {
+		return nil, openError(err)
 	}
-	return nil, fmt.Errorf("open kv: %w", err)
+	return &KV{db, readOnly}, nil
+}
+
+func openError(err error) error {
+	switch {
+	case errors.Is(err, syscall.ENOSPC):
+		return fmt.Errorf("open kv (ディスクに空きがない): %w", err)
+	case errors.Is(err, syscall.EAGAIN), strings.Contains(err.Error(), "lock held"):
+		return fmt.Errorf("open kv (別のnomiが起動中でないか確認): %w", err)
+	}
+	return fmt.Errorf("open kv: %w", err)
 }
 
 func (k *KV) Close() error { return k.db.Close() }
@@ -204,7 +218,24 @@ type quietLogger struct{}
 
 func (quietLogger) Infof(string, ...any)      {}
 func (quietLogger) Errorf(f string, a ...any) { fmt.Fprintf(os.Stderr, "pebble: "+f+"\n", a...) }
-func (quietLogger) Fatalf(f string, a ...any) { panic(fmt.Sprintf("pebble: "+f, a...)) }
+func (quietLogger) Fatalf(f string, a ...any) {
+	fatal := &fatalError{text: fmt.Sprintf("pebble: "+f, a...)}
+	for _, x := range a {
+		if err, ok := x.(error); ok {
+			fatal.cause = err
+		}
+	}
+	panic(fatal)
+}
+
+// fatalError は、Pebbleが続けられなくなったときの理由。
+type fatalError struct {
+	text  string
+	cause error
+}
+
+func (e *fatalError) Error() string { return e.text }
+func (e *fatalError) Unwrap() error { return e.cause }
 
 const rawSegmentBytes = 256 << 20
 
