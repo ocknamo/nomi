@@ -10,6 +10,7 @@ import (
 	"log"
 	"net"
 	"net/http"
+	"net/url"
 	"os"
 	"path"
 	"regexp"
@@ -49,7 +50,10 @@ func NewWeb(relay http.Handler, stats func(context.Context) (webStats, error), c
 	static := http.FileServerFS(files)
 	pages := map[string][]byte{}
 	for _, dir := range []string{"/", "/about/"} {
-		pages[dir], _ = fs.ReadFile(files, strings.TrimPrefix(dir+"index.html", "/"))
+		page, _ := fs.ReadFile(files, strings.TrimPrefix(dir+"index.html", "/"))
+		// Cloudflareはno-cacheを上書きして、スクリプトとCSSをブラウザに数時間覚えさせる。
+		// 更新したら別のURLになるようにして、古いものと新しいHTMLが混ざらないようにする。
+		pages[dir] = bytes.ReplaceAll(page, []byte("{{v}}"), []byte(url.QueryEscape(version)))
 	}
 	config := http.NewCrossOriginProtection().Handler(configAPI(c, splitConfigHosts(os.Getenv("NOMI_ALLOWED_HOSTS"))))
 	cached := cacheStats(stats, 5*time.Second)

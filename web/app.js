@@ -386,7 +386,8 @@ async function loadStats() {
     misses = 0;
     if (s.rebuilding >= 0) say("保存した投稿から索引を作り直しています(" + count(s.rebuilding) + "まで完了)。終わるまで、見つからない投稿があります。", true);
     else say(s.notes ? count(s.notes) + "の投稿を検索できます" : "まだ検索できる投稿がありません。取り込みが進むと増えていきます。");
-    $("range").hidden = !!s.public; // 公開用のアドレスでは、運営に関わる情報を出さない
+    $("range").hidden = !!s.public;
+    if (s.public) return; // 公開用のアドレスでは、運営に関わる情報を受け取らない
     $("relays").replaceChildren(...s.relays.map((x) => el("li", {},
       el("span", { textContent: x.url.replace(/^wss?:\/\//, "") }),
       el("span", { textContent: range(x, s.now), title: x.error || "" }))));

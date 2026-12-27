@@ -38,7 +38,7 @@ Nostrクライアントには `wss://search.example.com` を登録する。`wss:
 - **パスを絞っている場合:** WAFなどで開けるパスを絞っているなら、`/og.png`(リンクを貼られたときの画像)も許す。
 - **設定は外から変えられない。** Umbrelのログインに加え、Cloudflareを通った要求はnomi自身も断る。取り込むリレーの名前、目標の件数、ディスクの空きも、外には出さない。
 - **混雑への備え:** 同時に動かす検索は4つまでで、3秒待っても順番が来なければ断る。1つの接続で受け付ける検索は10個まで。1人の訪問者(IPv6は/64ごと)は、接続を10本まで、同時に動かす検索を2つまで、Quickwitへの問い合わせを毎秒5回までに抑える。
-- **画像:** 検索結果の画像は、[nostr-image-optimizer](https://github.com/ocknamo/nostr-image-optimizer) で小さくしたものだけを出す。元の画像を直接は読み込まない。中継に失敗した画像とGIFは、URLのリンクになる。画像を見る人のIPアドレスは、この中継サーバーには伝わる。画面の「画像を表示」を外せば、読み込まない。
+- **画像:** 既定では出さず、URLのリンクにする。`NOMI_IMAGE_OPTIMIZER` を設定すると、[nostr-image-optimizer](https://github.com/ocknamo/nostr-image-optimizer) で小さくしたものだけを検索結果に出す。元の画像を直接は読み込まない。中継に失敗した画像とGIFは、URLのリンクになる。画像を見る人のIPアドレスは、この中継サーバーには伝わる。画面の「画像を表示」を外せば、読み込まない。
 - **消してほしいと言われたら:** 設定画面の「検索結果に出さない投稿と投稿者」に、投稿のリンクか投稿者のnpubを書く。手元のデータからは消えない。
 - 検索された言葉は、エラーのときを除いてログに残さない。Cloudflareは通信の中身を見られる立場にある。
 
@@ -60,7 +60,7 @@ nak req -k 1 --search ビットコイン ws://localhost:7777 </dev/null
 | --- | --- | --- |
 | `NOMI_RELAYS` | `wss://yabu.me,wss://x.kojira.io` | 取得元のリレー。画面で選ぶと、そちらを優先する |
 | `NOMI_BACKFILL` | `0` | 索引がこの件数になるまで、検索を提供しながら過去へ遡って取り込む。画面で選ぶと、そちらを優先する |
-| `NOMI_IMAGE_OPTIMIZER` | `https://nostr-image-optimizer.ocknamo.com/image/` | 画像を小さくして中継するサーバー。`https://` で始まり `/` で終わるURL。空にすると画像を出さない |
+| `NOMI_IMAGE_OPTIMIZER` | (空) | 画像を小さくして中継するサーバー。`https://` で始まり `/` で終わるURL。空なら画像を出さない |
 | `NOMI_BIND` | `0.0.0.0` | 公開するアドレス。本体からだけ使うなら `127.0.0.1` |
 | `NOMI_ALLOWED_HOSTS` | (空) | 設定を開けるHostの追加。公開ドメインから設定も変えるとき、そのHostをカンマ区切りで挙げる |
 | `NOMI_TOKENIZER` | `bigram` | `unicode_segmenter` も選べる。変えたら `reindex` する |

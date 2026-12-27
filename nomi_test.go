@@ -896,9 +896,9 @@ func TestLinkPreview(t *testing.T) {
 		page string
 		want []string
 	}{
-		{get("/", "search.example.com", "CF-Connecting-IP", "192.0.2.1"), []string{`content="https://search.example.com/og.png"`, `content="https://search.example.com/"`, `content="nomi - Nostrの全文検索"`}},
+		{get("/", "search.example.com", "CF-Connecting-IP", "192.0.2.1"), []string{`content="https://search.example.com/og.png"`, `content="https://search.example.com/"`, `content="nomi - Nostrの全文検索"`, `src="app.js?v=dev"`, `href="style.css?v=dev"`}},
 		{get("/?q=x", "umbrel.local:7777"), []string{`content="http://umbrel.local:7777/og.png"`}},
-		{get("/about/", "a.example", "X-Forwarded-Proto", "https"), []string{`content="https://a.example/og.png"`, `content="https://a.example/about/"`, `content="nomiのしくみ"`}},
+		{get("/about/", "a.example", "X-Forwarded-Proto", "https"), []string{`content="https://a.example/og.png"`, `content="https://a.example/about/"`, `content="nomiのしくみ"`, `src="about.js?v=dev"`, `href="about.css?v=dev"`}},
 	} {
 		for _, want := range c.want {
 			if !strings.Contains(c.page, want) {

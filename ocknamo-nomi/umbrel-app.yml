@@ -20,19 +20,19 @@ description: >-
 
   最初は過去の投稿を100万件まで集めます。件数と、集めるリレーは画面で変えられます。
 releaseNotes: >-
-  検索結果に、投稿の画像が出るようになりました。画像は、作者が運営する中継サーバー(nostr-image-optimizer)で小さくしてから表示します。見たくないときは、画面の「画像を表示」を外してください。
-
-
   検索画面では、ほかのSNSから転送された投稿を最初から除くようにしました。「転送を除く」を外すと、これまでどおり出ます。Nostrクライアントからの検索は変わりません。設定画面で、誰の検索でも除くようにもできます。
+
+
+  Cloudflareを通して公開しているときに、更新したあとも古い画面がしばらく残る不具合を直しました。
 
 
   [English]
 
 
-  Search results now show images. They are shrunk by a relay server run by the author (nostr-image-optimizer). Untick 画像を表示 to turn them off.
-
-
   The search page now leaves out posts bridged from other networks. Untick 転送を除く to see them. Searches from Nostr clients are unchanged unless you turn this on for everyone in the settings.
+
+
+  Fixed old pages lingering for hours after an update when published through Cloudflare.
 developer: ocknamo
 website: https://github.com/ocknamo/nomi
 dependencies: []

@@ -7,7 +7,7 @@
 <meta name="description" content="Nostrの投稿を全文検索できます。日本語は1文字から探せます。">
 {{ogp}}<meta name="images" content="{{images}}">
 <link rel="icon" href="icon.svg" type="image/svg+xml">
-<link rel="stylesheet" href="style.css">
+<link rel="stylesheet" href="style.css?v={{v}}">
 </head>
 <body>
 <header>
@@ -71,6 +71,6 @@
   <span id="version"></span>
 </footer>
 <noscript><p class="in">検索にはJavaScriptが必要です。</p></noscript>
-<script type="module" src="app.js"></script>
+<script type="module" src="app.js?v={{v}}"></script>
 </body>
 </html>
