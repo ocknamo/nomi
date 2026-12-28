@@ -1,6 +1,6 @@
 # これからやること
 
-2026年12月27日時点(v0.1.17)。済んだものは消す。不具合の詳細は [issue](https://github.com/ocknamo/nomi/issues) にある。
+2026年12月28日時点(v0.1.17)。済んだものは消す。不具合の詳細は [issue](https://github.com/ocknamo/nomi/issues) にある。
 
 ## 先にやること
 
@@ -16,6 +16,10 @@
    ```
 
 3. `ocknamo-nomi/docker-compose.yml` と `docker-compose.yml` の `NOMI_IMAGE_OPTIMIZER` を `https://nostr-image-optimizer.ocknamo.com/image/` にし、2つのREADMEの既定値を直して、新しいバージョンを出す。ほかの人のnomiも、最初からこのサーバーを使う。更新の説明に、中継サーバーを通ることを書く。
+
+### 削除のための書き込みを減らす
+
+1日1回、削除された投稿を索引から消すたびに、索引のほぼ全体が書き直される([eval/phase2.md](eval/phase2.md#削除にかかる書き込み2026-12-28))。検索結果からはすぐに外しているので、`purge.go` の `purgeEvery` を1週間に延ばしても、見え方は変わらない。
 
 ## 広めるために
 
@@ -49,14 +53,12 @@
 
 ## 測ること
 
-- **Umbrel Homeでの速さ。** 最後に測ったのは5,000万件(v0.1.5)で、索引を入れ替えてからは測っていない。1億件に届いたら測り、[eval/phase2.md](eval/phase2.md)、README、「nomiのしくみ」の数字を直す。
+- **目標の2億件。** 1億件までは測った([eval/phase2.md](eval/phase2.md#1億件2026-12-28))。1.5億件あたりと2億件で、もう一度測る。バージョンを上げる前に測ること。索引の作り直しが始まると、正しく測れない。
 
   ```sh
   sudo docker exec ocknamo-nomi_server_1 /nomi bench
   sudo docker stats --no-stream | grep nomi
   ```
-
-- **目標の2億件。** 索引、入れ替え、メモリのどれも、この件数では試していない。
 
 ## できるとよいこと
 

@@ -102,8 +102,8 @@
 <h2>[[Quickwitを使う理由: 索引がメモリに載りきらなくても速い||Why Quickwit: fast even when the index does not fit in memory]]</h2>
 <p>[[Quickwitは、索引をディスクやクラウドのストレージに置いたまま検索できるように作られた、オープンソースの全文検索エンジンです。||Quickwit is an open-source full-text search engine built to search an index that stays on disk or in cloud storage.]]</p>
 <div class="notes">
-<p>[[<b>少ないメモリで済みます。</b>5,000万件の索引は25.8 GBで、本体のメモリ16 GBより大きくなります。それでも、測ったときにQuickwitが使っていたメモリは約0.5 GBでした。||<b>It needs little memory.</b> The index for 50 million notes is 25.8 GB, larger than the 16 GB of memory in the machine. Even so, Quickwit was using only about 0.5 GB when measured.]]</p>
-<p>[[<b>索引が小さくまとまります。</b>1件あたり約515バイトです。検索結果として返す投稿の本文も、この中に入っています。||<b>The index is compact.</b> It takes about 515 bytes per note, including the text of the notes returned in results.]]</p>
+<p>[[<b>少ないメモリで済みます。</b>1億件の索引は62.5 GBで、本体のメモリ16 GBの約4倍です。それでも、測ったときにQuickwitが使っていたメモリは約1.3 GBでした。||<b>It needs little memory.</b> The index for 100 million notes is 62.5 GB, about four times the 16 GB of memory in the machine. Even so, Quickwit was using only about 1.3 GB when measured.]]</p>
+<p>[[<b>索引が小さくまとまります。</b>1件あたり約630バイトです。検索結果として返す投稿の本文も、この中に入っています。||<b>The index is compact.</b> It takes about 630 bytes per note, including the text of the notes returned in results.]]</p>
 <p>[[<b>集めながら検索できます。</b>小さな索引を書き足し、裏でまとめ直す作りなので、取り込みの間も検索を止めません。||<b>You can search while it collects.</b> It keeps adding small indexes and merges them in the background, so collecting never stops the search.]]</p>
 <p>[[<b>期間での絞り込みが得意です。</b>小さな索引ごとに投稿の時期を覚えていて、関係のないものは読みません。||<b>It is good at narrowing by time.</b> It remembers the period each small index covers, and skips the ones that do not matter.]]</p>
 <p>[[<b>関連度の順に並べられます。</b>珍しい語を多く含む投稿ほど上に出す、BM25という計算を備えています。||<b>It can rank by relevance.</b> It has BM25, a formula that puts notes with more of the rare terms higher.]]</p>
@@ -126,8 +126,8 @@
 <section class="band"><div class="in">
 <h2>[[知っておくこと||Good to know]]</h2>
 <div class="notes">
-<p>[[<b>速さ。</b>Umbrel Homeに約5,000万件を集めた状態で、検索の95%が27 ms以内に終わりました。再起動して間もない1巡目は244 ms以内です。ネットワークの時間は含みません。||<b>Speed.</b> With about 50 million notes on an Umbrel Home, 95% of searches finished within 27 ms. On the first pass, soon after a restart, it was within 244 ms. Network time is not included.]]</p>
-<p>[[<b>大きさ。</b>1件あたり約0.8 KBです。1,000万件で約8 GB、2億件で160 GB前後になる見込みです。上の表は、4コア、メモリ16 GBのクラウドVMで測りました。||<b>Size.</b> Each note takes about 0.8 KB. That makes about 8 GB for 10 million notes, and an expected 160 GB or so for 200 million. The table above was measured on a cloud VM with four cores and 16 GB of memory.]]</p>
+<p>[[<b>速さ。</b>Umbrel Homeに約1億件を集めた状態で、検索の95%が25 ms以内に終わりました。同じ語を初めて探す1巡目は393 ms以内です。ネットワークの時間は含みません。||<b>Speed.</b> With about 100 million notes on an Umbrel Home, 95% of searches finished within 25 ms. On the first pass, when each term was new, it was within 393 ms. Network time is not included.]]</p>
+<p>[[<b>大きさ。</b>1件あたり約0.9 KBです。1億件で約90 GB、2億件で190 GB前後になる見込みです。上の表は、4コア、メモリ16 GBのクラウドVMで測りました。||<b>Size.</b> Each note takes about 0.9 KB. That makes an expected 90 GB or so for 100 million notes, and 190 GB or so for 200 million. The table above was measured on a cloud VM with four cores and 16 GB of memory.]]</p>
 <p>[[<b>検索だけに応えます。</b>投稿の書き込みは受け付けません。設定を変えられるのは運営者だけで、公開用のURLからは変えられません。||<b>It only answers searches.</b> Writes are not accepted. Only the operator can change the settings, and not through a public URL.]]</p>
 <p>[[<b>集めるのは公開リレーの投稿です。</b>検索結果から外してほしい投稿があるときは、検索画面の下に連絡先が出ていれば、そこへ知らせてください。||<b>The notes come from public relays.</b> If you want a note removed from the results, use the contact at the bottom of the search page, if one is shown.]]</p>
 <p>[[<b>nomiは同時に1つだけ動かせます。</b>Pebbleを開けるのが1プロセスだけなので、取り込みと検索の窓口を同じプロセスにまとめています。||<b>Only one nomi can run at a time.</b> Only one process can open Pebble, so the collector and the search service share a process.]]</p>
