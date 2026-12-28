@@ -6,7 +6,7 @@ storage:
   dataRoot: data
 category: social
 name: nomi
-version: "0.1.18"
+version: "0.1.19"
 tagline: Nostrの投稿を手元で全文検索 / Full-text search for Nostr
 description: >-
   Nostrの通常投稿(kind 1)をリレーから集め、このUmbrelの中だけで全文検索できるようにします。
@@ -35,31 +35,25 @@ description: >-
 
   At first it collects up to one million past notes. You can change the number and the relays on the settings page.
 releaseNotes: >-
-  SSDへの書き込みを減らしました。
+  公開したサイトのトップに、Zapで応援するボタンを付けられるようになりました。
 
 
-  削除された投稿を索引から消す処理を、1日1回から週1回にしました。消すたびに、索引のほぼ全体が書き直されていたためです。削除された投稿は、今までどおり検索結果からすぐに外れます。
+  設定の「連絡先」にnpubを書いていると、外部に公開したサイトのトップにボタンが出ます。送り先は、そのnpubのアカウントです。LANで開いた画面には出ません。画面には、Lokuyowさんのanyzapを使っています。
 
 
-  「nomiのしくみ」と設定画面の、速さと容量の数字を、約1億件で測ったものに直しました。
-
-
-  0.1.16以前から更新すると、検索の索引を自動で作り直します。その間も、今までどおり検索できます。0.1.17で作り直しの途中だったときは、続きから進みます。
+  ボタンを押すまでは、何も読み込まず、ほかのサーバーにもつながりません。CloudflareのWAFで開けるパスを絞っているときは、「/zap/」から始まるパスも許してください。
 
 
   [English]
 
 
-  nomi now writes less to the SSD.
+  A site you publish can now show a button for supporting it with a Zap.
 
 
-  Deleted notes are now removed from the index once a week instead of once a day, because each time rewrote almost the whole index. They still disappear from search results right away.
+  If the contact in the settings is an npub, the button appears on the top page of the published site and sends Zaps to that account. It does not appear when you open nomi on your LAN. It uses anyzap by Lokuyow.
 
 
-  The speed and size figures on “How nomi works” and the settings page now come from measurements with about 100 million notes.
-
-
-  If you update from 0.1.16 or earlier, the search index is rebuilt by itself, and searching works as before meanwhile. If 0.1.17 was in the middle of rebuilding it, it continues from there.
+  Nothing is loaded and no other server is contacted until the button is pressed. If your Cloudflare WAF only allows certain paths, allow paths starting with “/zap/” as well.
 developer: ocknamo
 website: https://github.com/ocknamo/nomi
 dependencies: []

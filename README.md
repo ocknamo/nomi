@@ -40,10 +40,11 @@ Nostrリレー ─→ nomi(取り込み) ─┬→ 元データ zstd圧縮JSONL 
 Nostrクライアントには `wss://search.example.com` を登録する。`wss://` なので、Webのクライアントからも使える。
 
 - **英語のプレビュー:** `https://search.example.com/?lang=en` のリンクを貼ると、見出しと画像が英語になる。
-- **WAFなどで絞っている場合:** 開けるパスを絞っているなら、`/og.png`(リンクを貼られたときの画像)も許す。メソッドを絞っているなら、`GET` のほかに `OPTIONS` も許す(ほかのサイトで動くクライアントが、リレーの情報を読む前に使う)。
+- **WAFなどで絞っている場合:** 開けるパスを絞っているなら、`/og.png`(リンクを貼られたときの画像)も許す。Zapのボタンを使うなら、`/zap/` から始まるパスも許す。メソッドを絞っているなら、`GET` のほかに `OPTIONS` も許す(ほかのサイトで動くクライアントが、リレーの情報を読む前に使う)。
 - **設定は外から変えられない。** Umbrelのログインに加え、Cloudflareを通った要求はnomi自身も断る。取り込むリレーの名前、目標の件数、ディスクの空きも、外には出さない。
 - **混雑への備え:** 同時に動かす検索は4つまでで、3秒待っても順番が来なければ断る。1つの接続で受け付ける検索は10個まで。1人の訪問者(IPv6は/64ごと)は、接続を10本まで、同時に動かす検索を2つまで、Quickwitへの問い合わせを毎秒5回までに抑える。
 - **画像:** 既定では出さず、URLのリンクにする。`NOMI_IMAGE_OPTIMIZER` を設定すると、[nostr-image-optimizer](https://github.com/ocknamo/nostr-image-optimizer) で小さくしたものだけを検索結果に出す。元の画像を直接は読み込まない。中継に失敗した画像とGIFは、URLのリンクになる。画像を見る人のIPアドレスは、この中継サーバーには伝わる。画面の「画像を表示」を外せば、読み込まない。
+- **Zap:** 連絡先にnpubを書くと、公開したサイトのトップに「Zapで応援する」のボタンが出る。送り先は、そのnpubのプロフィールにあるライトニングアドレス。画面には[anyzap](https://github.com/Lokuyow/anyzap)を使う。押すまでは何も読み込まず、押した人のブラウザはリレーと、送り先のウォレットのサーバーにつながる。
 - **消してほしいと言われたら:** 設定画面の「検索結果に出さない投稿と投稿者」に、投稿のリンクか投稿者のnpubを書く。手元のデータからは消えない。
 - 検索された言葉は、エラーのときを除いてログに残さない。Cloudflareは通信の中身を見られる立場にある。
 
@@ -177,4 +178,4 @@ Umbrelの説明は1つの言語しか持てないため、`description` と `rel
 
 ## ライセンス
 
-[MIT](LICENSE)。簡体字と繁体字の対応表(`third_party/opencc`)は、[OpenCC](https://github.com/BYVoid/OpenCC)(Apache License 2.0)の表をまとめ直したもの。
+[MIT](LICENSE)。簡体字と繁体字の対応表(`third_party/opencc`)は、[OpenCC](https://github.com/BYVoid/OpenCC)(Apache License 2.0)の表をまとめ直したもの。Zapの画面(`web/zap`)は、[anyzap](https://github.com/Lokuyow/anyzap)(MIT)。

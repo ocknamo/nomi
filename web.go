@@ -19,6 +19,9 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/nbd-wtf/go-nostr"
+	"github.com/nbd-wtf/go-nostr/nip19"
 )
 
 //go:embed web
@@ -28,6 +31,11 @@ var webFiles embed.FS
 // 投稿の本文に何が書かれていても、外部への読み込みやスクリプトの実行は起きない。
 // 例外は検索画面の画像で、決めた中継サーバーからだけ読み込む(imageServer)。
 const webCSP = "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; connect-src 'self'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'"
+
+// zapCSP は、Zapの画面(web/zap、anyzap)が要る分だけwebCSPを広げる。リレーと、送り先のウォレットのサーバーに
+// つなぐ。スクリプトと画像は、nomi自身のものだけのまま変えない。相手のアイコンは出ないが、見る人のIPアドレスも渡らない。
+var zapCSP = strings.NewReplacer("style-src 'self'", "style-src 'self' 'unsafe-inline'", "img-src 'self'", "img-src 'self' data:",
+	"connect-src 'self'", "connect-src 'self' https: wss:").Replace(webCSP) + "; frame-src https://nosskey.app"
 
 type webStats struct {
 	Notes      int64        `json:"notes"`
@@ -103,13 +111,20 @@ func NewWeb(relay http.Handler, stats func(context.Context) (webStats, error), c
 				static.ServeHTTP(w, r)
 				return
 			}
-			if images != "" && r.URL.Path == "/" {
-				h.Set("Content-Security-Policy", strings.Replace(webCSP, "img-src 'self'", "img-src 'self' "+images, 1))
+			csp, zap := webCSP, ""
+			if public && r.URL.Path == "/" && c != nil {
+				if zap = zapRecipient(c.Settings().Contact); zap != "" {
+					csp = zapCSP
+				}
 			}
+			if images != "" && r.URL.Path == "/" {
+				csp = strings.Replace(csp, "img-src 'self'", "img-src 'self' "+images, 1)
+			}
+			h.Set("Content-Security-Policy", csp)
 			h.Set("Content-Type", "text/html; charset=utf-8")
 			h.Set("Vary", "Accept-Language, Cookie")
 			rememberLang(w, r)
-			_, _ = io.WriteString(w, strings.Replace(page, "{{ogp}}", ogp(r), 1))
+			_, _ = io.WriteString(w, strings.NewReplacer("{{ogp}}", ogp(r), "{{zap}}", zap).Replace(page))
 			return
 		}
 		st, err := cached(r.Context())
@@ -132,6 +147,19 @@ func NewWeb(relay http.Handler, stats func(context.Context) (webStats, error), c
 		h.Set("Content-Type", "application/json")
 		_ = json.NewEncoder(w).Encode(st)
 	})
+}
+
+// zapRecipient は、連絡先がNostrのアカウントなら、Zapの送り先にするnpubを返す。
+func zapRecipient(contact string) string {
+	prefix, v, err := nip19.Decode(contact)
+	switch {
+	case err == nil && prefix == "npub":
+		return contact
+	case err == nil && prefix == "nprofile":
+		npub, _ := nip19.EncodePublicKey(v.(nostr.ProfilePointer).PublicKey)
+		return npub
+	}
+	return ""
 }
 
 var imageServerRe = regexp.MustCompile(`^https://[a-z0-9.-]+(:[0-9]+)?/([A-Za-z0-9._~-]+/)*$`)

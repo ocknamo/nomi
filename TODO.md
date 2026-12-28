@@ -1,6 +1,6 @@
 # これからやること
 
-2026年12月28日時点(v0.1.18)。済んだものは消す。不具合の詳細は [issue](https://github.com/ocknamo/nomi/issues) にある。
+2026年12月28日時点(v0.1.19)。済んだものは消す。不具合の詳細は [issue](https://github.com/ocknamo/nomi/issues) にある。
 
 ## 先にやること
 
