@@ -47,7 +47,7 @@
 
 <g class="p e" data-in="ingest del"><path d="M150 72V204" marker-end="url(#a)"/><text class="l" x="162" y="104">[[投稿と削除依頼||notes, deletions]]</text></g>
 <g class="p e" data-in="ingest del"><path d="M110 296V390" marker-end="url(#a)"/><text class="r" x="100" y="352">[[追記||append]]</text></g>
-<g class="p e" data-in="ingest del"><path d="M210 296V348H410V384" marker-end="url(#a)"/><text x="310" y="339">[[登録、1日1回の削除||add; delete once a day]]</text></g>
+<g class="p e" data-in="ingest del"><path d="M210 296V348H410V384" marker-end="url(#a)"/><text x="310" y="339">[[登録、週1回の削除||add; delete once a week]]</text></g>
 <g class="p e" data-in="ingest del"><path d="M252 250H318" marker-end="url(#a)"/><text x="285" y="240">[[記録||record]]</text></g>
 <g class="p e" data-in="search"><path d="M590 72V204" marker-end="url(#a)"/><path d="M630 204V74" marker-end="url(#a)"/><text class="r" x="580" y="104">[[検索語||terms]]</text><text class="l" x="640" y="104">[[投稿||notes]]</text></g>
 <g class="p e" data-in="search"><path d="M590 296V384" marker-end="url(#a)"/><path d="M630 386V298" marker-end="url(#a)"/><text class="r" x="580" y="352">[[問い合わせ||query]]</text><text class="l" x="640" y="352">[[候補||candidates]]</text></g>
@@ -85,7 +85,7 @@
 <div class="flow"><div><h2>[[消す: まず結果から外し、後で索引から消す||Delete: hide at once, remove from the index later]]</h2><p>[[投稿した本人の削除依頼(kind 5)だけが効きます。||Only a deletion request (kind 5) from the author takes effect.]]</p></div>
 <ol>
 <li>[[<b>記録する</b>対象のIDと依頼者の組をPebbleに残します。この時点で検索結果に出なくなります。||<b>Record</b>The ID and the requester are saved together in Pebble. From this point the note no longer appears in results.]]</li>
-<li>[[<b>索引から消す</b>1日1回、Quickwitにまとめて削除を頼みます。登録から2日ほどたったデータに反映されます。||<b>Remove from the index</b>Once a day, Quickwit is asked to delete them all together. This reaches data that was added about two days earlier or more.]]</li>
+<li>[[<b>索引から消す</b>週に1回、Quickwitにまとめて削除を頼みます。消すたびに索引の大部分が書き直されるので、回数を抑えています。登録から2日ほどたったデータに反映されます。||<b>Remove from the index</b>Once a week, Quickwit is asked to delete them all together. Each time rewrites most of the index, so it is kept infrequent. This reaches data that was added about two days earlier or more.]]</li>
 <li>[[<b>元データには残る</b>元データは追記だけなので、削除された投稿も残ります。作り直すときに除きます。||<b>Stays in the raw data</b>The raw data is only ever added to, so deleted notes remain there. They are left out when rebuilding.]]</li>
 </ol></div>
 

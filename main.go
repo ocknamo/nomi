@@ -29,7 +29,7 @@ const usage = `usage: nomi <command> [flags]
   import [file.jsonl]      JSONL(nosdumpの出力など)を取り込む。省略時は標準入力
   reindex [-kv]            元データからインデックスを作り直す。-kvで既読IDと削除の記録も復元
   status                   収録範囲(リレーごとの期間)と件数を表示する
-  purge                    削除済みの投稿をQuickwitから消す(serve中は1日1回、自動で行う)
+  purge                    削除済みの投稿をQuickwitから消す(serve中は週に1回、自動で行う)
   eval [-queries file] [-tokenizers a,b]
                            各方式の検索結果を、元データの全件走査と比べて評価する
   bench [-queries file]    検索の速度だけを測る(serveやbackfillの実行中も使える)
@@ -296,7 +296,7 @@ func serve(ctx context.Context, data string, idx *Index) error {
 		}
 		var wg sync.WaitGroup
 		wg.Go(func() { keepProgress(ctx, data, g.kv, progressEvery) })
-		wg.Go(func() { purgeDaily(ctx, g) })
+		wg.Go(func() { purgeWeekly(ctx, g) })
 		wg.Go(func() { g.keepIndexCurrent(ctx, data) })
 		// 作り直した直後は、索引の件数にまだ表れていない分がある。
 		col.Start(ctx, max(st.Docs, restored))

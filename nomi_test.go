@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/sha256"
+	"encoding/binary"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -23,6 +24,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/cockroachdb/pebble"
 	"github.com/coder/websocket"
 	"github.com/nbd-wtf/go-nostr"
 	"github.com/nbd-wtf/go-nostr/nip19"
@@ -2030,5 +2032,60 @@ func TestProtocol(t *testing.T) {
 	f, _ := parseFilter([]byte(`{"search":"猫 protocol:activitypub"}`))
 	if got, _, _ := NewAdapter(s, fakeDel{}, func() *site { return newSite(settings{HideBridged: true}) }).search(context.Background(), f, time.Now()); len(got) != 0 {
 		t.Errorf("%d notes in spite of the setting", len(got))
+	}
+}
+
+// 1週間分をまとめて消す。索引にないものは頼まず、終わったものは待ち行列から除く。
+func TestPurge(t *testing.T) {
+	kv, err := OpenKV(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer kv.Close()
+	const many = purgeTaskIDs + 500
+	b := kv.db.NewBatch()
+	at := binary.BigEndian.AppendUint64(nil, 100)
+	for i := range many + 1 {
+		key := delKey(fmt.Sprintf("%064x", i), strings.Repeat("a", 64))
+		key[0] = 'q'
+		if i == many {
+			at = binary.BigEndian.AppendUint64(nil, 300) // まだ新しい
+		}
+		_ = b.Set(key, at, nil)
+	}
+	if err := b.Commit(pebble.Sync); err != nil {
+		t.Fatal(err)
+	}
+	missing := fmt.Sprintf("%064x", 7)
+	var tasks []int
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		body, _ := io.ReadAll(r.Body)
+		ids := regexp.MustCompile(`[0-9a-f]{64}`).FindAllString(string(body), -1)
+		if strings.HasSuffix(r.URL.Path, "/delete-tasks") {
+			tasks = append(tasks, len(ids))
+			if slices.Contains(ids, missing) {
+				t.Error("asked to delete a note that is not in the index")
+			}
+			fmt.Fprint(w, `{}`)
+			return
+		}
+		var hits []string
+		for _, id := range ids {
+			if id != missing {
+				hits = append(hits, fmt.Sprintf(`{"_source":{"id":"%s","pubkey":"%s"}}`, id, strings.Repeat("a", 64)))
+			}
+		}
+		fmt.Fprintf(w, `{"hits":{"total":{"value":%d},"hits":[%s]}}`, len(hits), strings.Join(hits, ","))
+	}))
+	defer srv.Close()
+	idx, _ := NewIndex(srv.URL, Bigram)
+	if err := Purge(context.Background(), kv, idx, 200); err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(tasks, []int{purgeTaskIDs, 499}) {
+		t.Errorf("tasks = %v", tasks)
+	}
+	if left, _ := kv.Queued(1000, 10); len(left) != 1 {
+		t.Errorf("%d left in the queue, want 1", len(left))
 	}
 }

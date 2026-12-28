@@ -90,7 +90,7 @@ docker compose run --rm nomi backfill -count 1000000   # リレーから遡り�
 docker compose run --rm -T nomi import < events.jsonl  # nosdumpなどのJSONL
 docker compose run --rm nomi reindex                   # 元データから索引を作り直す(-kv でPebbleも復元)
 docker compose run --rm nomi status                    # 件数と、リレーごとの取得済み期間
-docker compose run --rm nomi purge                     # 削除済みの投稿をQuickwitから消す(serve中は1日1回、自動で行う)
+docker compose run --rm nomi purge                     # 削除済みの投稿をQuickwitから消す(serve中は週に1回、自動で行う)
 docker compose start nomi
 ```
 
