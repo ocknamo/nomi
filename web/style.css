@@ -43,6 +43,8 @@ summary { cursor: pointer; padding-block: 8px; }
 #tips dl { display: grid; grid-template-columns: max-content 1fr; gap: 10px 20px; margin: 4px 0 14px; }
 #tips dd { margin: 0; font-size: 14px; }
 @media (max-width: 600px) { #tips dl { grid-template-columns: 1fr; gap: 0; } #tips dd { margin-bottom: 12px; } }
+#help p:has(> #zap) { margin: 24px 0 0; }
+#zap { display: inline-flex; align-items: center; min-height: 44px; padding: 0 16px; border: 1.5px solid var(--key); font-weight: 700; text-decoration: none; }
 #goal { font-size: 14px; border-top: 1px solid var(--rule); padding-top: 8px; }
 #help #goal { margin-bottom: 0; }
 #free { font-size: 14px; }

@@ -381,6 +381,31 @@ function showContact(text) {
   $("contact").replaceChildren(tr("投稿を検索結果から外す依頼や、お問い合わせ: ", "To have a note removed from the results, or for questions: "), href ? outside(href, text) : text);
 }
 
+// Zapのボタン。公開サイトの連絡先がNostrのアカウントなら、サーバーが送り先を <meta name="zap"> に入れる。
+// Zapの画面(anyzap)は押されるまで読み込まず、それまでは外のサーバーにもつながない。
+const zapTo = document.querySelector("meta[name=zap]").content;
+if (zapTo) {
+  const target = location.origin + "/"; // このサイト宛てのZapだけを一覧に出す。検索した言葉は含めない
+  const a = $("zap");
+  a.href = "https://lokuyow.github.io/anyzap/zap/#" + new URLSearchParams({ target, to: zapTo });
+  a.hidden = false;
+  let loading = false;
+  a.onclick = async (e) => {
+    if (e.ctrlKey || e.metaKey || e.shiftKey) return;
+    e.preventDefault();
+    if (loading) return;
+    loading = true;
+    try {
+      const { openZapDialog } = await import("./zap/1.1.0/anyzap.js");
+      openZapDialog({ target, to: zapTo, view: "send", lang: EN ? "en" : "ja" });
+    } catch {
+      location.href = a.href; // 読み込めなければ、同じことができるanyzapのページを開く
+    } finally {
+      loading = false;
+    }
+  };
+}
+
 let misses = 0;
 
 async function loadStats() {

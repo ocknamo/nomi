@@ -2089,3 +2089,57 @@ func TestPurge(t *testing.T) {
 		t.Errorf("%d left in the queue, want 1", len(left))
 	}
 }
+
+// Zapのボタンは、公開サイトのトップにだけ、連絡先がNostrのアカウントのときだけ出す。CSPを広げるのもそのときだけ。
+func TestZapButton(t *testing.T) {
+	pub, _ := nostr.GetPublicKey(keyA)
+	npub, _ := nip19.EncodePublicKey(pub)
+	nprofile, _ := nip19.EncodeProfile(pub, []string{"wss://relay.example.com"})
+	nsec, _ := nip19.EncodePrivateKey(keyA)
+	note, _ := nip19.EncodeNote(pub)
+	for _, c := range []struct{ contact, path, visitor, want string }{
+		{npub, "/", "192.0.2.1", npub},
+		{nprofile, "/", "192.0.2.1", npub},
+		{npub, "/", "", ""}, // LANで開いた画面
+		{npub, "/about/", "192.0.2.1", ""},
+		{"", "/", "192.0.2.1", ""},
+		{"me@example.com", "/", "192.0.2.1", ""},
+		{nsec, "/", "192.0.2.1", ""},
+		{note, "/", "192.0.2.1", ""},
+		{npub + `"><script>`, "/", "192.0.2.1", ""},
+	} {
+		h := NewWeb(NewAdapter(&fakeSearch{}, fakeDel{}, nil), func(context.Context) (webStats, error) { return webStats{}, nil }, &Collector{set: settings{Contact: c.contact}})
+		r := httptest.NewRequest("GET", c.path, nil)
+		if c.visitor != "" {
+			r.Header.Set("CF-Connecting-IP", c.visitor)
+		}
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, r)
+		csp, want := w.Header().Get("Content-Security-Policy"), webCSP
+		if c.want != "" {
+			want = zapCSP
+		}
+		if csp != want {
+			t.Errorf("%q %s: CSP = %s", c.contact, c.path, csp)
+		}
+		if c.path == "/" && !strings.Contains(w.Body.String(), `<meta name="zap" content="`+c.want+`">`) {
+			t.Errorf("%q: the page does not have the recipient %q", c.contact, c.want)
+		}
+	}
+	for _, keep := range []string{"script-src 'self';", "img-src 'self' data:;", "default-src 'none';", "frame-ancestors 'none'"} {
+		if !strings.Contains(zapCSP, keep) {
+			t.Errorf("zapCSP lost %q", keep)
+		}
+	}
+	// app.jsが読み込むファイルがあること。
+	js, _ := webFiles.ReadFile("web/app.js")
+	m := regexp.MustCompile(`import\("\./(zap/[^"]+)"\)`).FindSubmatch(js)
+	if m == nil {
+		t.Fatal("app.js does not load the Zap screen")
+	}
+	for _, f := range []string{string(m[1]), filepath.Dir(string(m[1])) + "/login.js"} {
+		if _, err := webFiles.ReadFile("web/" + f); err != nil {
+			t.Error(err)
+		}
+	}
+}

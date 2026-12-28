@@ -42,10 +42,11 @@ Use your own domain and a Cloudflare account, and publish through a Cloudflare T
 In Nostr clients, register `wss://search.example.com`. Because it is `wss://`, web clients can use it too.
 
 - **Preview in English:** share `https://search.example.com/?lang=en` to get the title and the image in English.
-- **If you use a WAF:** when it only lets certain paths through, also allow `/og.png`, the image shown when someone shares a link. When it only lets certain methods through, allow `OPTIONS` as well as `GET`: clients running on other websites use it before they read the relay information.
+- **If you use a WAF:** when it only lets certain paths through, also allow `/og.png`, the image shown when someone shares a link, and paths starting with `/zap/` if you use the Zap button. When it only lets certain methods through, allow `OPTIONS` as well as `GET`: clients running on other websites use it before they read the relay information.
 - **The settings cannot be changed from outside.** On top of the Umbrel login, nomi itself refuses requests that came through Cloudflare. The names of the relays, the target number of notes, and the free disk space are not shown to outside visitors either.
 - **Under load:** at most four searches run at once, and a search that has waited three seconds for its turn is refused. One connection may have ten searches pending. One visitor (one /64 for IPv6) may hold ten connections, run two searches at a time, and make five queries to Quickwit per second.
 - **Images:** off by default, so image URLs are shown as links. If you set `NOMI_IMAGE_OPTIMIZER`, results show images shrunk by [nostr-image-optimizer](https://github.com/ocknamo/nostr-image-optimizer), and only those. Originals are never loaded directly. Images that the optimizer cannot fetch, and GIFs, stay links. The optimizer does see the IP address of the person viewing the images. Unticking “Show images” stops them from loading.
+- **Zaps:** if the contact is an npub, the top page of the published site shows a “Support with a Zap” button. Zaps go to the Lightning address in that npub's profile. The screen is [anyzap](https://github.com/Lokuyow/anyzap). Nothing is loaded until the button is pressed; then the visitor's browser connects to relays and to the server of the recipient's wallet.
 - **If someone asks you to remove a note:** put a link to the note, or the author's npub, under “Notes and authors to hide” in the settings. This does not delete anything from your stored data.
 - Search terms are not logged, except when a search fails. Cloudflare is in a position to see the traffic.
 
@@ -182,4 +183,4 @@ Umbrel can hold its texts in one language only, so `description` and `releaseNot
 
 ## License
 
-[MIT](LICENSE). The table of simplified and traditional characters (`third_party/opencc`) is rearranged from [OpenCC](https://github.com/BYVoid/OpenCC) (Apache License 2.0).
+[MIT](LICENSE). The table of simplified and traditional characters (`third_party/opencc`) is rearranged from [OpenCC](https://github.com/BYVoid/OpenCC) (Apache License 2.0). The Zap screen (`web/zap`) is [anyzap](https://github.com/Lokuyow/anyzap) (MIT).
