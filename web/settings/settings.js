@@ -19,14 +19,14 @@ const KNOWN = {
   "wss://relayrs.notoshi.win": tr("タイ語の抜けを補える", "Fills gaps in Thai"),
 };
 
-// 1件あたり約0.8KBと、索引をまとめ直す作業用に最大10GB(eval/phase2.md)。
+// 1件あたり約0.8〜0.9KBと、索引をまとめ直す作業用に最大10GB(eval/phase2.md)。
 const TARGETS = [
   [0, tr("集めない(新着だけ)", "None (new notes only)")],
   [1e6, tr("100万件(約1GB)", "1 million (about 1 GB)")],
   [1e7, tr("1,000万件(約8GB)", "10 million (about 8 GB)")],
   [5e7, tr("5,000万件(約40GB)", "50 million (about 40 GB)")],
-  [1e8, tr("1億件(約80GB)", "100 million (about 80 GB)")],
-  [2e8, tr("2億件(約160GB)", "200 million (about 160 GB)")],
+  [1e8, tr("1億件(約90GB)", "100 million (about 90 GB)")],
+  [2e8, tr("2億件(約190GB)", "200 million (about 190 GB)")],
 ];
 
 function showTarget(now) {

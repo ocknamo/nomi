@@ -145,14 +145,14 @@ We compared the options on 970,000 real notes and 50 search terms, and chose cha
 
 ## Measurements with ten million notes (Phase 2)
 
-With about ten million kind 1 notes, it met the criteria both on an actual Umbrel Home and on a cloud VM with four cores and up to 8 GB of memory for Quickwit. The Umbrel Home also meets them with 50 million notes. See [eval/phase2.md](eval/phase2.md) for details.
+With about ten million kind 1 notes, it met the criteria both on an actual Umbrel Home and on a cloud VM with four cores and up to 8 GB of memory for Quickwit. The Umbrel Home also meets them with 100 million notes. See [eval/phase2.md](eval/phase2.md) for details.
 
-| Item | Criterion | Umbrel Home, 50M | Umbrel Home, 10M | Cloud VM, 10M |
+| Item | Criterion | Umbrel Home, 100M | Umbrel Home, 10M | Cloud VM, 10M |
 | --- | --- | --- | --- | --- |
-| p95 (first pass) | 1 s or less | 244 ms | 96 ms | 76 ms |
-| p95 (later passes) | 1 s or less | 27 ms | 26 ms | 23 ms |
-| Index size | - | 515 B/note | 515 B/note | 498 B/note |
-| Total size per note | 7 KB or less | - | - | about 0.8 KB |
+| p95 (first pass) | 1 s or less | 393 ms | 96 ms | 76 ms |
+| p95 (later passes) | 1 s or less | 25 ms | 26 ms | 23 ms |
+| Index size | - | 629 B/note | 515 B/note | 498 B/note |
+| Total size per note | 7 KB or less | about 0.9 KB (estimate) | - | about 0.8 KB |
 
 ## Not there yet
 
@@ -160,7 +160,7 @@ The full list of what comes next is in [TODO.md](TODO.md) (in Japanese).
 
 - Filling gaps with NIP-77. For now it goes back using `REQ`
 - Alerts when something goes wrong. Delays in collection and the free disk space are shown under “Collection status” on the search page
-- A test with the target of 200 million notes. The largest measured so far is 50 million
+- A test with the target of 200 million notes. The largest measured so far is 100 million
 
 ## Development
 
