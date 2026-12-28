@@ -6,7 +6,7 @@ storage:
   dataRoot: data
 category: social
 name: nomi
-version: "0.1.17"
+version: "0.1.18"
 tagline: Nostrの投稿を手元で全文検索 / Full-text search for Nostr
 description: >-
   Nostrの通常投稿(kind 1)をリレーから集め、このUmbrelの中だけで全文検索できるようにします。
@@ -35,43 +35,31 @@ description: >-
 
   At first it collects up to one million past notes. You can change the number and the relays on the settings page.
 releaseNotes: >-
-  いろいろな言語で探しやすくしました。
+  SSDへの書き込みを減らしました。
 
 
-  ・アクセント記号を省いても見つかります。「voce」で「você」も出ます。記号を付けて探すと、記号まで一致する投稿が先に出ます。
+  削除された投稿を索引から消す処理を、1日1回から週1回にしました。消すたびに、索引のほぼ全体が書き直されていたためです。削除された投稿は、今までどおり検索結果からすぐに外れます。
 
 
-  ・中国語は、件数が足りないとき、簡体字と繁体字のもう一方で書かれた投稿も出します。
+  「nomiのしくみ」と設定画面の、速さと容量の数字を、約1億件で測ったものに直しました。
 
 
-  ・「protocol:rss」のように転送元を選んだとき、数の少ないものも見つかります。
-
-
-  ・設定で選べるリレーに、タイ語の投稿が多いものを足しました。どの言語の抜けを補えるかも書きました。
-
-
-  更新すると、検索の索引を自動で作り直します。その間も、今までどおり検索できます。1,000万件で15分ほど、1億件では数時間かかる見込みです。今の索引の約1.2倍と15GBの空きが要り、足りないときは画面で知らせます。リレーからは集め直しません。
+  0.1.16以前から更新すると、検索の索引を自動で作り直します。その間も、今までどおり検索できます。0.1.17で作り直しの途中だったときは、続きから進みます。
 
 
   [English]
 
 
-  Searching works better in more languages.
+  nomi now writes less to the SSD.
 
 
-  - Accents are optional: “voce” also finds “você”. If you type accents, notes with the same accents come first.
+  Deleted notes are now removed from the index once a week instead of once a day, because each time rewrote almost the whole index. They still disappear from search results right away.
 
 
-  - For Chinese, when there are not enough notes, those written in the other form (simplified or traditional) are added.
+  The speed and size figures on “How nomi works” and the settings page now come from measurements with about 100 million notes.
 
 
-  - Choosing where notes were bridged from, such as “protocol:rss”, now finds the rare ones too.
-
-
-  - The settings page offers one more relay, with many notes in Thai, and says which languages each relay helps with.
-
-
-  After the update, the search index is rebuilt by itself. Searching works as before meanwhile. Expect about 15 minutes for 10 million notes, and several hours for 100 million. It needs free disk space of about 1.2 times the current index plus 15 GB, and the page tells you if there is not enough. Nothing is collected from the relays again.
+  If you update from 0.1.16 or earlier, the search index is rebuilt by itself, and searching works as before meanwhile. If 0.1.17 was in the middle of rebuilding it, it continues from there.
 developer: ocknamo
 website: https://github.com/ocknamo/nomi
 dependencies: []

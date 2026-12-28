@@ -92,7 +92,7 @@ docker compose run --rm nomi backfill -count 1000000   # Go back and add this ma
 docker compose run --rm -T nomi import < events.jsonl  # JSONL from nosdump and similar tools
 docker compose run --rm nomi reindex                   # Rebuild the index from the raw data (-kv also restores Pebble)
 docker compose run --rm nomi status                    # Number of notes, and the period covered for each relay
-docker compose run --rm nomi purge                     # Remove deleted notes from Quickwit (done daily while serving)
+docker compose run --rm nomi purge                     # Remove deleted notes from Quickwit (done weekly while serving)
 docker compose start nomi
 ```
 

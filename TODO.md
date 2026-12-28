@@ -1,6 +1,6 @@
 # これからやること
 
-2026年12月28日時点(v0.1.17)。済んだものは消す。不具合の詳細は [issue](https://github.com/ocknamo/nomi/issues) にある。
+2026年12月28日時点(v0.1.18)。済んだものは消す。不具合の詳細は [issue](https://github.com/ocknamo/nomi/issues) にある。
 
 ## 先にやること
 
@@ -16,10 +16,6 @@
    ```
 
 3. `ocknamo-nomi/docker-compose.yml` と `docker-compose.yml` の `NOMI_IMAGE_OPTIMIZER` を `https://nostr-image-optimizer.ocknamo.com/image/` にし、2つのREADMEの既定値を直して、新しいバージョンを出す。ほかの人のnomiも、最初からこのサーバーを使う。更新の説明に、中継サーバーを通ることを書く。
-
-### 削除のための書き込みを減らす
-
-1日1回、削除された投稿を索引から消すたびに、索引のほぼ全体が書き直される([eval/phase2.md](eval/phase2.md#削除にかかる書き込み2026-12-28))。検索結果からはすぐに外しているので、`purge.go` の `purgeEvery` を1週間に延ばしても、見え方は変わらない。
 
 ## 広めるために
 
