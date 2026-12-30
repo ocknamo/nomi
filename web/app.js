@@ -396,7 +396,7 @@ if (zapTo) {
     if (loading) return;
     loading = true;
     try {
-      const { openZapDialog } = await import("./zap/1.1.0/anyzap.js");
+      const { openZapDialog } = await import("./zap/1.3.0/anyzap.js");
       openZapDialog({ target, to: zapTo, view: "send", lang: EN ? "en" : "ja" });
     } catch {
       location.href = a.href; // 読み込めなければ、同じことができるanyzapのページを開く
