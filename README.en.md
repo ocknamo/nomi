@@ -2,7 +2,9 @@
 
 [日本語](README.md)
 
-Full-text search for Nostr kind 1 (regular notes) that runs on a single Umbrel Home. It uses [Quickwit](https://github.com/quickwit-oss/quickwit) 0.9.3 and is served as a [NIP-50](https://github.com/nostr-protocol/nips/blob/master/50.md) search relay. It is currently a proof of concept.
+Full-text search for Nostr kind 1 (regular notes) that runs on a single Umbrel Home. It uses [Quickwit](https://github.com/quickwit-oss/quickwit) 0.9.3 and is served as a [NIP-50](https://github.com/nostr-protocol/nips/blob/master/50.md) search relay.
+
+**Public relay:** try it at [search.ocknamo.com](https://search.ocknamo.com/?lang=en) before installing. In a Nostr client, register `wss://search.ocknamo.com` as a search relay.
 
 The linked files under `eval/` are in Japanese.
 

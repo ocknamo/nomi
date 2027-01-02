@@ -2,7 +2,9 @@
 
 [English](README.en.md)
 
-Umbrel Home 1台で動かす、Nostrのkind 1(通常投稿)専用の全文検索。[Quickwit](https://github.com/quickwit-oss/quickwit) 0.9.3を使い、[NIP-50](https://github.com/nostr-protocol/nips/blob/master/50.md)の検索リレーとして公開する。現在はPoC。
+Umbrel Home 1台で動かす、Nostrのkind 1(通常投稿)専用の全文検索。[Quickwit](https://github.com/quickwit-oss/quickwit) 0.9.3を使い、[NIP-50](https://github.com/nostr-protocol/nips/blob/master/50.md)の検索リレーとして公開する。
+
+**公開中のリレー:** [search.ocknamo.com](https://search.ocknamo.com/) で、入れる前に試せる。Nostrクライアントには、検索リレーとして `wss://search.ocknamo.com` を登録する。
 
 ```
 Nostrリレー ─→ nomi(取り込み) ─┬→ 元データ zstd圧縮JSONL ─(reindex)─┐
